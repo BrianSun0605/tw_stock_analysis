@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, Mapping, Optional
+from typing import Any, Dict
 
 import requests
 
@@ -26,36 +26,17 @@ from stock.official_financials import (
     TPEX_INCOME_URL,
     TWSE_BALANCE_URL,
     TWSE_INCOME_URL,
+    _first_number as _first,
+    _security_code as _code,
+    _validate_rows,
+    _year_quarter,
 )  # noqa: E402
-
-
-def _number(value: Any) -> Optional[float]:
-    try:
-        text = str(value or "").replace(",", "").strip()
-        return float(text) if text else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _code(row: Mapping[str, Any]) -> str:
-    return str(row.get("公司代號") or row.get("SecuritiesCompanyCode") or "").strip()
-
-
-def _first(row: Mapping[str, Any], aliases: Iterable[str]) -> Optional[float]:
-    for alias in aliases:
-        value = _number(row.get(alias))
-        if value is not None:
-            return value
-    return None
 
 
 def _get(url: str) -> list[Dict[str, Any]]:
     response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
     response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, list):
-        raise RuntimeError(f"expected a JSON list from {url}")
-    return [row for row in payload if isinstance(row, dict)]
+    return _validate_rows(response.json(), url, [("公司代號", "SecuritiesCompanyCode")])
 
 
 def _market_rows(market: str, income_url: str, balance_url: str) -> Dict[str, int]:
@@ -68,6 +49,8 @@ def _market_rows(market: str, income_url: str, balance_url: str) -> Dict[str, in
     complete_statement_formula = 0
     for code in common:
         income_row, balance_row = income[code], balance[code]
+        if _year_quarter(income_row) != _year_quarter(balance_row):
+            continue
         balance_values = [
             _first(balance_row, ("資產總額", "資產總計")),
             _first(balance_row, ("流動資產",)),
@@ -80,7 +63,7 @@ def _market_rows(market: str, income_url: str, balance_url: str) -> Dict[str, in
             complete_balance += 1
         ebit = _first(income_row, ("息前稅前淨利", "EBIT"))
         operating = _first(income_row, ("營業利益（損失）", "營業利益"))
-        sales = _first(income_row, ("營業收入", "收益", "利息淨收益"))
+        sales = _first(income_row, ("營業收入", "收益", "收入"))
         if ebit is not None:
             exact_ebit += 1
         if operating is not None:

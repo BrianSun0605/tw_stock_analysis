@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from config import HEADERS, TIMEOUT  # noqa: E402
+from stock.mops_history import decode_archive  # noqa: E402
+from stock.official_financials import OfficialSourceError  # noqa: E402
 
 
 ARCHIVE_URL = (
@@ -38,7 +40,7 @@ def parse_archive(
     content: bytes, *, market: str, year: int, month: int, source_url: str
 ) -> List[Dict]:
     """Parse data rows by stable column position; labels are decoded only for validation."""
-    text = content.decode("cp950", errors="strict")
+    text = decode_archive(content, source_url)
     soup = BeautifulSoup(text, "lxml")
     rows = []
     seen = set()
@@ -105,7 +107,7 @@ def fetch_month(market: str, year: int, month: int, retries: int = 3) -> List[Di
                 handle.write(response.content)
             os.replace(temp_path, raw_path)
             return rows
-        except (requests.RequestException, UnicodeDecodeError, ValueError) as exc:
+        except (requests.RequestException, OfficialSourceError, ValueError) as exc:
             last_error = exc
             if attempt + 1 < retries:
                 time.sleep(1.0 + attempt)

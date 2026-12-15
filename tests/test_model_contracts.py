@@ -88,6 +88,7 @@ def test_failed_deployment_gate_hides_formal_grade_but_keeps_experimental(monkey
     artifact = {
         "model_version": "test",
         "target": "future growth",
+        "features": growth_model.FEATURE_NAMES,
         "feature_mean": [0.0] * 9,
         "feature_std": [1.0] * 9,
         "coefficients": [0.0] * 9,
@@ -202,12 +203,12 @@ def test_growth_and_safety_grades_are_not_averaged_together():
     assert "growth" not in safe
 
 
-def test_financial_company_waits_for_specialized_safety_model():
+def test_financial_company_requires_official_consolidated_inputs():
     result = assess_company_safety(
         {"name": "富邦金", "industry": "金融", "asset_type": "stock"},
         {"totalAssets": 1000},
     )
-    assert result["status"] == "specialized_model_pending"
+    assert result["status"] == "financial_inputs_missing"
     assert result["rating"] is None
 
 

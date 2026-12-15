@@ -2,6 +2,8 @@
 
 This project has two explicitly different runtime modes, with different data paths.
 
+ETF analysis requests a market-wide NAV file from SITCA and matches the security code on the local computer or application host.
+
 ## Windows Local App
 
 - The App provides its interface only on local `127.0.0.1`; it does not accept connections from a LAN or the Internet.

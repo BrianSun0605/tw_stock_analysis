@@ -154,3 +154,25 @@ def test_preview_memory_limit_stops_oversized_result(monkeypatch):
     messages = _sse_messages(client.get(f"/stream/{task_id}"))
     assert messages[-1]["type"] == "error"
     assert "64 MiB" in messages[-1]["msg"]
+
+
+def test_large_chart_and_recovered_cursor_survive_event_ring(monkeypatch):
+    preview = {"stock": {"stock_id": "2330"}, "chart_price": "x" * 5000}
+
+    def fake_analyze(query, **kwargs):
+        kwargs["preview_callback"](preview)
+        return _result(preview)
+
+    _clear_tasks()
+    monkeypatch.setattr(webui, "MAX_TASK_EVENT_BYTES", 512)
+    monkeypatch.setattr(webui, "analyze_service", fake_analyze)
+    monkeypatch.setattr(webui, "generate_report_service", lambda *a, **kw: "test.pdf")
+    client = webui.create_app(testing=True).test_client()
+    task_id = client.post("/analyze", json={"query": "2330"}).get_json()["task_id"]
+    messages = _sse_messages(client.get(f"/stream/{task_id}"))
+    assert messages[0]["data"] == preview
+    cursor = client.get(f"/task/{task_id}").get_json()["last_event_id"]
+    assert cursor == messages[-1]["id"]
+    assert client.post(f"/task/{task_id}/report").status_code == 202
+    messages = _sse_messages(client.get(f"/stream/{task_id}?after={cursor}"))
+    assert [event["filename"] for event in messages] == ["test.pdf"]

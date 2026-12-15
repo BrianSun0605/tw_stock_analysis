@@ -1,3 +1,4 @@
+import { session as sessionStorage } from "./dom.js";
 import { cancelTask as cancelTaskRequest, getTask, requestReport, searchStocks, shutdown, startAnalysis, streamAnalysis } from "./api.js";
 import { byId, node, replace } from "./dom.js";
 import { downloadSummaryCsv } from "./export.js";
@@ -284,7 +285,7 @@ function handleDone(filename) {
   if (filename) setDownload(filename);
   setWorkflow("complete", {
     title: filename ? "分析與 PDF 報告已完成" : "分析已完成",
-    detail: filename ? `PDF 已寫入本機 output 目錄：${filename}` : "需要報告時，請按「產生並下載 PDF」。",
+    detail: filename ? "PDF 報告已完成，可立即下載。" : "需要報告時，請按「產生並下載 PDF」。",
     badge: "已完成",
     tone: "success",
   });
@@ -409,18 +410,22 @@ function connectToTask(taskId, after = 0) {
 
 async function recoverTask(taskId) {
   const snapshot = await getTask(taskId);
+  if (taskId !== activeTaskId || terminalHandled || snapshot.last_event_id < lastEventId) return;
+  lastEventId = Math.max(lastEventId, snapshot.last_event_id || 0);
   if (snapshot.preview && !resultRendered) handlePreview(snapshot.preview, { scroll: false });
   if (snapshot.stage) updateProgress(snapshot.message || `[${snapshot.stage}/${snapshot.stage_total || 5}] 正在恢復分析`);
   if (snapshot.report?.total) handleReportProgress(snapshot.report);
+  if (snapshot.status === "ready" && snapshot.error) return handleReportFailure(snapshot.error);
   if (snapshot.status === "ready") return handleDone(null);
   if (snapshot.status === "completed") return handleDone(snapshot.filename);
   if (snapshot.status === "failed") return handleFailure(snapshot.error);
   if (snapshot.status === "cancelled") return handleCancelled(snapshot.message);
-  if (!activeStream) connectToTask(taskId);
+  if (!activeStream) connectToTask(taskId, lastEventId);
 }
 
 async function analyze(query) {
   const value = String(query || "").trim();
+  if (byId("analyzeButton").disabled) return;
   if (!value) return toast("請先輸入股票代號或名稱。");
   activeStream?.close();
   activeStream = null;
@@ -468,7 +473,9 @@ async function generatePdf() {
   byId("reportProgressBar").value = 0;
   setResultStatus("reporting", "分析結果已完成", "正在產生 PDF 報告");
   try {
-    await requestReport(activeTaskId);
+    const taskId = activeTaskId;
+    await requestReport(taskId);
+    if (taskId !== activeTaskId || terminalHandled) return;
     connectToTask(activeTaskId, lastEventId);
   } catch (error) {
     handleReportFailure(error.message || "無法啟動 PDF 工作。" );
@@ -561,3 +568,14 @@ if ("serviceWorker" in navigator) {
     }
   });
 }
+
+const chartDialog = byId("chartDialog");
+byId("chartGrid").addEventListener("click", (event) => {
+  const image = event.target.closest(".chart-open")?.querySelector("img");
+  if (!image) return;
+  byId("chartCaption").textContent = image.alt;
+  byId("chartImage").src = image.src;
+  byId("chartImage").alt = image.alt;
+  chartDialog.showModal();
+});
+chartDialog.addEventListener("close", () => byId("chartImage").removeAttribute("src"));

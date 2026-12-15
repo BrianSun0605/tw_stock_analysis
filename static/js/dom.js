@@ -27,7 +27,7 @@ export function replace(id, children) {
 
 export function safeUrl(value) {
   try {
-    const parsed = new URL(String(value), window.location.origin);
+    const parsed = new URL(value);
     return ["http:", "https:"].includes(parsed.protocol) ? parsed.href : null;
   } catch {
     return null;
@@ -69,3 +69,38 @@ export function compactMoney(value) {
   if (!present(value)) return unavailable();
   return new Intl.NumberFormat(displayLocale(), { notation: "compact", maximumFractionDigits: 2 }).format(Number(value));
 }
+
+// Storage can be disabled by browser privacy settings or run out of space.
+// Keep the current tab usable even when persistence is not available.
+export function browserStorage(name) {
+  const memory = new Map();
+  let disabled = false;
+  return {
+    getItem(key) {
+      if (!disabled) {
+        try { return window[name].getItem(key); }
+        catch { disabled = true; }
+      }
+      return memory.get(key) ?? null;
+    },
+    setItem(key, value) {
+      memory.set(key, value);
+      if (!disabled) {
+        try { window[name].setItem(key, value); }
+        catch { disabled = true; }
+      }
+      return !disabled;
+    },
+    removeItem(key) {
+      memory.delete(key);
+      if (!disabled) {
+        try { window[name].removeItem(key); }
+        catch { disabled = true; }
+      }
+    },
+    get temporary() { return disabled; },
+  };
+}
+
+export const preferences = browserStorage("localStorage");
+export const session = browserStorage("sessionStorage");

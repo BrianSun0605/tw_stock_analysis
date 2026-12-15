@@ -169,3 +169,23 @@ def test_security_registry_has_required_provenance_fields():
 def test_programming_errors_are_not_misreported_as_yahoo_network_errors():
     for exception_type in (ValueError, KeyError, TypeError, AttributeError, IndexError):
         assert exception_type not in YFINANCE_EXCEPTIONS
+
+
+def test_missing_yahoo_daily_prices_use_finmind(monkeypatch):
+    class Snapshot:
+        def info(self):
+            return {}
+
+        def history(self, **kwargs):
+            raise TimeoutError
+
+    rows = [
+        {"date": "2026-10-15", "high": 12, "low": 8, "close": 10, "volume": 100},
+        {"date": "2026-10-16", "high": 13, "low": 9, "close": 11, "volume": 200},
+    ]
+    monkeypatch.setattr(stock_data, "get_daily_prices", lambda code: rows)
+    monkeypatch.setattr(stock_data, "_plot_price_chart", lambda *a, **kw: "chart.png")
+    prices, info = stock_data.get_price_data("1409", snapshot=Snapshot())
+    assert info["_price_source"] == "FinMind TaiwanStockPrice"
+    assert prices["1y"]["high"]["price"] == 13
+    assert prices["3m"]["df"]["close"].iloc[-1] == 11

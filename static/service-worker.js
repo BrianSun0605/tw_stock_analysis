@@ -1,7 +1,7 @@
-const CACHE_NAME = "tw-stock-v24";
+const CACHE_NAME = "tw-stock-v27";
 const SHELL = [
-  "/static/css/app.css?v=20",
-  "/static/js/app.js?v=20",
+  "/static/css/app.css?v=22",
+  "/static/js/app.js?v=22",
   "/static/js/beginner.js",
   "/static/js/api.js",
   "/static/js/dom.js",
@@ -24,7 +24,7 @@ self.addEventListener("install", event => {
 self.addEventListener("activate", event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))))
+      .then(keys => Promise.all(keys.filter(key => key.startsWith("tw-stock-") && key !== CACHE_NAME).map(key => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });

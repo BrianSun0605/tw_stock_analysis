@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 import requests
@@ -821,6 +822,7 @@ STOCK_DB_SOURCE = "built_in_fallback"
 STOCK_DB_STATUS = "fallback"
 STOCK_DB_UPDATED_AT = ""
 _STOCK_DB_LOADED = False
+REGISTRY_LOCK = threading.RLock()
 
 
 def _rebuild_name_index() -> None:
@@ -1344,9 +1346,9 @@ def refresh_stock_db(force: bool = False) -> str:
         and len(cached["stocks"]) >= 1500
     ):
         mapping = cached["stocks"]
-        STOCK_DB_SOURCE = "official_cache"
-        STOCK_DB_STATUS = "official"
-        STOCK_DB_UPDATED_AT = str(cached.get("updated_at") or "")
+        source = "official_cache"
+        status = "official"
+        updated_at = str(cached.get("updated_at") or "")
     if force:
         mapping = _validated_live_mapping(fetch_official_security_groups())
         if mapping:
@@ -1370,9 +1372,8 @@ def refresh_stock_db(force: bool = False) -> str:
                     "updated_at": updated_at,
                 },
             )
-            STOCK_DB_SOURCE = "official_live"
-            STOCK_DB_STATUS = "official"
-            STOCK_DB_UPDATED_AT = updated_at
+            source = "official_live"
+            status = "official"
         else:
             cache_set(
                 "official",
@@ -1383,27 +1384,36 @@ def refresh_stock_db(force: bool = False) -> str:
                 },
             )
     if not mapping:
+        if force:
+            with REGISTRY_LOCK:
+                if _STOCK_DB_LOADED and STOCK_DB_SOURCE != "built_in_fallback":
+                    STOCK_DB_STATUS = "stale"
+                    return STOCK_DB_SOURCE
         mapping = _load_official_snapshot()
         if mapping:
             metadata = _load_official_snapshot_metadata()
-            STOCK_DB_SOURCE = (
-                "official_snapshot_stale" if force else "official_snapshot"
-            )
-            STOCK_DB_STATUS = "stale" if force else "official"
-            STOCK_DB_UPDATED_AT = str(metadata.get("fetched_at") or "")
+            source = "official_snapshot_stale" if force else "official_snapshot"
+            status = "stale" if force else "official"
+            updated_at = str(metadata.get("fetched_at") or "")
 
-    if mapping:
-        STOCK_DB.clear()
-        STOCK_DB.update(mapping)
-    else:
-        STOCK_DB.clear()
-        STOCK_DB.update(FALLBACK_STOCK_DB)
-        STOCK_DB_SOURCE = "built_in_fallback"
-        STOCK_DB_STATUS = "fallback"
-        STOCK_DB_UPDATED_AT = ""
-    _rebuild_name_index()
-    _STOCK_DB_LOADED = True
-    return STOCK_DB_SOURCE
+    with REGISTRY_LOCK:
+        if not force and _STOCK_DB_LOADED:
+            return STOCK_DB_SOURCE
+        if mapping:
+            STOCK_DB.clear()
+            STOCK_DB.update(mapping)
+            STOCK_DB_SOURCE = source
+            STOCK_DB_STATUS = status
+            STOCK_DB_UPDATED_AT = updated_at
+        else:
+            STOCK_DB.clear()
+            STOCK_DB.update(FALLBACK_STOCK_DB)
+            STOCK_DB_SOURCE = "built_in_fallback"
+            STOCK_DB_STATUS = "fallback"
+            STOCK_DB_UPDATED_AT = ""
+        _rebuild_name_index()
+        _STOCK_DB_LOADED = True
+        return STOCK_DB_SOURCE
 
 
 def refresh_security_registry_if_due() -> str:
@@ -1420,6 +1430,11 @@ def refresh_security_registry_if_due() -> str:
 
 def normalize(query: str) -> Dict[str, Any]:
     refresh_stock_db()
+    with REGISTRY_LOCK:
+        return _lookup(query)
+
+
+def _lookup(query: str) -> Dict[str, Any]:
     raw = str(query or "").strip()
     tokens = raw.split()
     code_candidate = tokens[0].upper() if tokens else ""
@@ -1461,7 +1476,9 @@ def search_stock(query: str) -> List[Dict[str, Any]]:
         return []
     lower_query = value.lower()
     results = []
-    for stock_id, info in STOCK_DB.items():
+    with REGISTRY_LOCK:
+        entries = list(STOCK_DB.items())
+    for stock_id, info in entries:
         aliases = info.get("aliases", [])
         haystacks = [stock_id, info["name"], *aliases]
         if any(lower_query in str(item).lower() for item in haystacks):

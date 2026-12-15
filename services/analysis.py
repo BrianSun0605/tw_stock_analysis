@@ -19,14 +19,13 @@ from stock.data import (
     get_revenue_data,
 )
 from stock.dividend import get_dividend_data
+from stock.etf_nav import resolve_nav
 from stock.peers import get_peers_comparison
 from stock.official_financials import (
-    OfficialDataMissing,
-    OfficialNetworkError,
-    OfficialSchemaError,
+    OfficialSourceError,
     get_official_financials,
 )
-from stock.mops_history import get_monthly_revenue_history
+from stock.yf_errors import YFINANCE_EXCEPTIONS
 from services.market_snapshot import MarketDataSnapshot
 from valuation.analyzer import ValuationAnalyzer
 from config import TASK_ARTIFACT_DIR
@@ -139,7 +138,6 @@ def _build_preview(
         "earningsGrowth": "ratio",
         "revenuePerShare": "TWD_per_share",
         "bookValue": "TWD_per_share",
-        "forwardPE": "multiple",
         "dividendYield": "ratio",
         "payoutRatio": "ratio",
         "beta": "ratio",
@@ -199,7 +197,6 @@ def _build_preview(
                 "earningsGrowth",
                 "revenuePerShare",
                 "bookValue",
-                "forwardPE",
                 "dividendYield",
                 "payoutRatio",
                 "beta",
@@ -223,6 +220,15 @@ def _build_preview(
                 else None
             ),
             "sample_size": fair.get("sample_size"),
+            "ttm_eps": fair.get("ttm_eps"),
+            "ttm_source": fair.get("ttm_source"),
+            "pe_p25": fair.get("pe_p25"),
+            "pe_p50": fair.get("pe_p50"),
+            "pe_p75": fair.get("pe_p75"),
+            "largest_quarter_pct": fair.get("largest_quarter_pct"),
+            "earnings_check": fair.get("earnings_check"),
+            "two_year_eps": fair.get("two_year_eps"),
+            "two_year_price": fair.get("two_year_price"),
         }
         if fair
         else None,
@@ -276,16 +282,11 @@ def _build_preview(
             "fund_family": basic_info.get("fund_family"),
             "avg_volume": basic_info.get("avg_volume"),
             "etf_yield": basic_info.get("etf_yield"),
-            "premium_pct": (
-                round(
-                    (basic_info["current_price"] - basic_info["nav_price"])
-                    / basic_info["nav_price"]
-                    * 100,
-                    2,
-                )
-                if basic_info.get("current_price") and basic_info.get("nav_price")
-                else None
-            ),
+            "premium_pct": basic_info.get("premium_pct"),
+            "nav_date": basic_info.get("nav_date"),
+            "nav_source": basic_info.get("nav_source"),
+            "nav_status": basic_info.get("nav_status"),
+            "nav_close": basic_info.get("nav_close"),
         }
         if basic_info.get("is_etf")
         else None,
@@ -298,6 +299,8 @@ def _build_preview(
                 "date": item.publish_date,
                 "summary": item.summary,
                 "sentiment": item.sentiment,
+                "sentiment_reason": getattr(item, "sentiment_reason", ""),
+                "sentiment_evidence": getattr(item, "sentiment_evidence", ""),
                 "url": item.url,
                 "matched_keyword": item.matched_keyword,
                 "is_fallback": item.is_fallback,
@@ -316,6 +319,19 @@ def _build_preview(
             "stock_mapping_status": stock_normalizer.STOCK_DB_STATUS,
             "stock_mapping_updated_at": stock_normalizer.STOCK_DB_UPDATED_AT,
             "health_coverage": health.get("coverage"),
+            "valuation_status": valuation.get("valuation_status"),
+            "price_stale": bool(price_info.get("_price_stale")),
+            "revised_closes": price_info.get("_revised_closes", []),
+            "revisions": [
+                {"series": series, "period": row.get("observed_at") or row.get("label"),
+                 **row["revision"]}
+                for series, rows in (("eps", eps_data), ("revenue", revenue_data))
+                for row in rows if row.get("revision")
+            ],
+            "eps_conflicts": [
+                {"period": row.get("label"), "selected": row["eps"], "alternative": row["eps_conflict"]}
+                for row in eps_data if "eps_conflict" in row
+            ],
             "piotroski_coverage": (quality.get("piotroski_details") or {}).get(
                 "coverage"
             ),
@@ -327,13 +343,15 @@ def _build_preview(
         "data_provenance": {
             "current_price": {
                 "value": basic_info.get("current_price"),
-                "source": "Yahoo Finance",
+                "source": price_info.get("_price_source", "Yahoo Finance"),
                 "observed_at": _price_date(price_data) or "",
-                "fetched_at": snapshot_created_at or "",
+                "fetched_at": price_info.get("_price_fetched_at") or snapshot_created_at or "",
                 "unit": "TWD",
                 "currency": "TWD",
-                "status": "fallback",
-                "note": "目前即時／歷史價格來源為 Yahoo Finance。",
+                "status": "stale" if price_info.get("_price_stale") else "fallback",
+                "note": "舊收盤價，已停用估值。" if price_info.get("_price_stale") else "Yahoo 行情無法使用，採 FinMind 日收盤價。"
+                if price_info.get("_price_source")
+                else "目前即時／歷史價格來源為 Yahoo Finance。",
             },
             "latest_revenue": revenue_data[-1].get("data_value")
             if revenue_data
@@ -402,32 +420,47 @@ def analyze(
         for item in price_data.values()
     ):
         raise AnalysisError("無法取得股價資料，請稍後再試。")
+    if price_info.get("_price_source"):
+        # A fallback price must use the same date and source as its chart.
+        basic_info.pop("current_price", None)
+        basic_info.pop("day_change_pct", None)
+    if basic_info.get("current_price") is None:
+        for period in ("1y", "6m", "3m"):
+            frame = price_data.get(period, {}).get("df")
+            if frame is not None and not frame.empty and "close" in frame:
+                basic_info["current_price"] = float(frame["close"].iloc[-1])
+                break
+    if basic_info.get("current_price") is not None:
+        price_info["currentPrice"] = basic_info["current_price"]
+    price_info["price_date"] = _price_date(price_data)
+    if is_etf:
+        basic_info.update(resolve_nav(stock_id, basic_info, price_info, price_data))
+        price_info["_matched_premium_pct"] = basic_info["premium_pct"]
+    if price_info.get("_price_stale"):
+        emit("行情服務暫時無法更新，使用舊收盤價並停用估值。")
+    elif price_info.get("_price_source"):
+        emit("Yahoo 歷史行情無法使用，採 FinMind 每日收盤價。")
     if basic_info.get("etf_yield") is not None:
         price_info["yield"] = basic_info["etf_yield"]
 
     emit("[2/5] 取得營收與 EPS")
     _checkpoint(cancel_event, deadline)
     financial_snapshot = None
+    financial_issue = None
     if is_etf:
         revenue_data, revenue_chart = [], None
         eps_data, eps_chart = [], None
     else:
         try:
             financial_snapshot = get_official_financials(stock_id, market, stock_info)
-        except (OfficialNetworkError, OfficialDataMissing) as exc:
-            emit(f"官方季度財報暫時無法使用，將以有標示的備援資料補足：{exc}")
-        except OfficialSchemaError as exc:
-            raise AnalysisError(
-                f"官方財報格式已改變，已停止分析以避免誤判：{exc}"
-            ) from exc
-        try:
-            revenue_data, revenue_chart = get_revenue_data(
-                stock_id, market=market, artifact_dir=artifact_dir, language=language
-            )
-        except OfficialSchemaError as exc:
-            raise AnalysisError(
-                f"官方月營收格式已改變，已停止分析以避免誤判：{exc}"
-            ) from exc
+        except OfficialSourceError as exc:
+            financial_issue = str(exc)
+            emit(f"官方季度財報無法驗證，略過該份財報：{exc}")
+        _checkpoint(cancel_event, deadline)
+        revenue_data, revenue_chart = get_revenue_data(
+            stock_id, market=market, artifact_dir=artifact_dir, language=language
+        )
+        _checkpoint(cancel_event, deadline)
         eps_data, eps_chart = get_eps_data(
             stock_id,
             market=market,
@@ -437,20 +470,39 @@ def analyze(
             language=language,
         )
         if not eps_data:
-            raise AnalysisError("季度 EPS 資料不足，無法執行個股估值。")
+            emit("缺少單季 EPS，略過依賴季度序列的估值。")
 
     emit("[3/5] 取得財報並計算指標")
     _checkpoint(cancel_event, deadline)
     balance_sheet = None
     financials = None
+    cashflow = None
     if not is_etf:
         if financial_snapshot:
-            price_info.update(financial_snapshot.get("fields", {}))
+            stock_info["report_type"] = financial_snapshot.get("report_type")
+            fields = financial_snapshot.get("fields", {})
+            price_info.update(fields)
+            if "bookValue" in fields:
+                basic_info["bookValue"] = fields["bookValue"]
             price_info.setdefault("_field_provenance", {}).update(
                 financial_snapshot.get("field_values", {})
             )
-        balance_sheet = snapshot.balance_sheet()
-        financials = snapshot.financials()
+        try:
+            balance_sheet = snapshot.balance_sheet()
+        except YFINANCE_EXCEPTIONS:
+            emit("Yahoo 年度資產負債表暫時無法取得。")
+        try:
+            financials = snapshot.financials()
+        except YFINANCE_EXCEPTIONS:
+            emit("Yahoo 年度損益表暫時無法取得。")
+        if getattr(balance_sheet, "empty", True) is False and getattr(
+            financials, "empty", True
+        ) is False:
+            _checkpoint(cancel_event, deadline)
+            try:
+                cashflow = snapshot.cashflow()
+            except YFINANCE_EXCEPTIONS + (AttributeError,):
+                emit("年度現金流量表無法取得，略過依賴它的品質指標。")
     analyzer = ValuationAnalyzer(
         stock_id,
         eps_data,
@@ -460,66 +512,38 @@ def analyze(
         price_info,
         balance_sheet=balance_sheet,
         financials=financials,
+        cashflow=cashflow,
     )
     valuation = analyzer.full_analysis()
+    if not is_etf:
+        current_pe = (valuation.get("fair_price_range") or {}).get("current_pe")
+        price_info["trailingPE"] = current_pe
+        basic_info["trailingPE"] = current_pe
+        price = basic_info.get("current_price")
+        book = basic_info.get("bookValue")
+        pb = (
+            round(price / book, 4)
+            if not price_info.get("_price_stale") and price and price > 0 and book and book > 0
+            else None
+        )
+        price_info["priceToBook"] = basic_info["priceToBook"] = pb
 
     emit("[3/5] 計算成長性與財務安全（兩者不合併）")
     _checkpoint(cancel_event, deadline)
-    model_stock_info = {**basic_info, **stock_info, "is_etf": is_etf}
+    model_stock_info = {
+        **basic_info, **stock_info, "is_etf": is_etf, "price_date": price_info["price_date"]
+    }
     if is_etf:
         growth_assessment = growth_unavailable(
             "not_applicable", "ETF 不套用公司營收成長模型。"
         )
         etf_inputs = {**stock_info, **basic_info}
-        if basic_info.get("current_price") and basic_info.get("nav_price"):
-            etf_inputs["premium_pct"] = round(
-                (basic_info["current_price"] - basic_info["nav_price"])
-                / basic_info["nav_price"]
-                * 100,
-                4,
-            )
         safety_assessment = assess_etf_structure(etf_inputs)
     else:
-        growth_assessment = growth_unavailable(
-            "insufficient_data", "沒有可供成長模型使用的連續月營收。"
-        )
-        if revenue_data:
-            latest_revenue = revenue_data[-1]
-            periods = sorted(
-                int(item["year"]) * 12 + int(item["month"]) - 1
-                for item in revenue_data
-                if item.get("year") and item.get("month")
-            )
-            has_continuous_history = len(periods) >= 24 and all(
-                current - previous == 1
-                for previous, current in zip(periods[-24:], periods[-23:])
-            )
-            if has_continuous_history:
-                growth_assessment = assess_revenue_growth(
-                    revenue_data, model_stock_info
-                )
-            else:
-                try:
-                    revenue_history = get_monthly_revenue_history(
-                        stock_id,
-                        end_year=int(latest_revenue["year"]),
-                        end_month=int(latest_revenue["month"]),
-                        market=market,
-                        months=24,
-                        latest_record=latest_revenue,
-                    )
-                    growth_assessment = assess_revenue_growth(
-                        revenue_history, model_stock_info
-                    )
-                except (OfficialNetworkError, OfficialDataMissing) as exc:
-                    growth_assessment = growth_unavailable(
-                        "official_history_unavailable",
-                        f"官方歷史月營收暫時無法完整取得：{exc}",
-                    )
-                except OfficialSchemaError as exc:
-                    raise AnalysisError(
-                        f"官方歷史月營收格式已改變，已停止成長估計：{exc}"
-                    ) from exc
+        # get_revenue_data already queried MOPS and merged labelled fallback
+        # months. The model checks continuity itself. Never repeat a failed
+        # archive download or fail the entire analysis on a missing month.
+        growth_assessment = assess_revenue_growth(revenue_data, model_stock_info)
         safety_assessment = assess_company_safety(
             model_stock_info,
             price_info,
@@ -544,10 +568,22 @@ def analyze(
             "items": [],
             "sentiment": {},
             "provider_status": {},
-            "sentiment_method": "keyword_heuristic",
+            "sentiment_method": "disabled",
         }
     )
     dividend_data = get_dividend_data(stock_id, market=market, snapshot=snapshot)
+    # Keep the dividend numerator cached, reprice it for this snapshot.
+    dividend_data = dict(dividend_data)
+    price = basic_info.get("current_price")
+    if price and price > 0 and dividend_data.get("has_dividend"):
+        dividend_data["current_price"] = price
+        for item in dividend_data.get("history", []):
+            if item.get("year") == dividend_data.get("last_completed_year"):
+                dividend_data["latest_yield"] = round(item["dividend"] / price * 100, 2)
+        if dividend_data.get("ytd_dividend"):
+            dividend_data["ytd_yield"] = round(
+                dividend_data["ytd_dividend"] / price * 100, 2
+            )
     calendar_events = get_calendar_events(
         stock_id,
         market=market,
@@ -559,11 +595,18 @@ def analyze(
         stock_id,
         stock_info.get("industry", ""),
         market=market,
-        target_data={**price_info, **basic_info},
+        target_data={
+            **price_info,
+            **basic_info,
+            "dividendYield": price_info.get("dividendYield"),
+        },
     )
 
     emit("[5/5] 組裝分析結果")
     _checkpoint(cancel_event, deadline)
+    if financial_issue:
+        # Use the status only for presentation, never as model input.
+        financial_snapshot = {"status": "unavailable", "note": financial_issue}
     preview = _build_preview(
         basic_info,
         stock_info,
@@ -586,7 +629,7 @@ def analyze(
         preview_callback(preview)
     output_path = None
     report_context = {
-        "stock_info": basic_info,
+        "stock_info": {**basic_info, **(preview.get("etf_data") or {})},
         "price_data": price_data,
         "price_info": price_info,
         "revenue_data": revenue_data,
@@ -609,7 +652,9 @@ def analyze(
                 report_progress(current, total, section)
 
         output_path = PDFReport(
-            **report_context, progress_callback=guarded_report_progress
+            **report_context,
+            progress_callback=guarded_report_progress,
+            language=language,
         ).generate()
     _checkpoint(cancel_event, deadline)
     return AnalysisResult(

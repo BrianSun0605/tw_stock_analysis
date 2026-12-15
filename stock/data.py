@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import tempfile
@@ -23,17 +24,18 @@ from config import (
 )
 from utils.cache import cache_get, cache_set
 from stock.yf_errors import YFINANCE_EXCEPTIONS
+from stock.availability import MAX_AGE, mark, reconcile
 from stock.official_financials import (
-    OfficialDataMissing,
-    OfficialNetworkError,
+    OfficialSourceError,
     get_official_revenue,
 )
 from stock.finmind import (
     FinMindSourceError,
+    get_daily_prices,
     get_monthly_revenue_history as get_finmind_monthly_revenue_history,
     get_quarterly_eps as get_finmind_quarterly_eps,
 )
-from stock.mops_history import get_monthly_revenue_history
+from stock.mops_history import _enrich_comparisons, get_monthly_revenue_history
 from utils.logger import get_logger
 
 plt.rcParams["axes.unicode_minus"] = False
@@ -65,7 +67,7 @@ def _save_chart_atomic(path: str) -> None:
             dir=os.path.dirname(path), prefix=".chart-", suffix=".tmp", delete=False
         ) as handle:
             temp_path = handle.name
-        plt.savefig(temp_path, format="png", dpi=150, bbox_inches="tight")
+        plt.savefig(temp_path, format="png", dpi=150)
         os.replace(temp_path, path)
         temp_path = None
     finally:
@@ -103,13 +105,96 @@ def _yield_as_decimal(
     """Normalize yfinance's version-dependent yield field to a decimal ratio."""
     try:
         if dividend_rate is not None and price is not None and float(price) > 0:
-            return float(dividend_rate) / float(price)
+            ratio = float(dividend_rate) / float(price)
+            return ratio if math.isfinite(ratio) and ratio >= 0 else None
         if value is None:
             return None
         numeric = float(value)
-        return numeric / 100 if abs(numeric) > 0.20 else numeric
+        if not math.isfinite(numeric) or numeric < 0:
+            return None
+        return numeric / 100 if numeric > 0.20 else numeric
     except (TypeError, ValueError, ZeroDivisionError):
         return None
+
+
+def _fetch_price_history(snapshot, stock_id, info):
+    required = ["high", "low", "close"]
+    try:
+        history = snapshot.history(period="1y", auto_adjust=False)
+        if history is not None and not history.empty:
+            history = history.rename(columns=str.lower)
+            if set(required).issubset(history.columns):
+                history = history.loc[~history.index.duplicated(keep="last")].copy()
+                history[required] = history[required].apply(
+                    pd.to_numeric, errors="coerce"
+                )
+                history = history.replace([float("inf"), float("-inf")], float("nan"))
+                history = history.dropna(subset=required)
+                history = history[
+                    (history["low"] > 0)
+                    & (history["low"] <= history["close"])
+                    & (history["close"] <= history["high"])
+                ]
+                if not history.empty:
+                    return history.sort_index()
+    except YFINANCE_EXCEPTIONS as exc:
+        logger.warning("Yahoo price history unavailable for %s: %s", stock_id, exc)
+
+    try:
+        rows = get_daily_prices(stock_id)
+    except FinMindSourceError as exc:
+        logger.warning("FinMind prices unavailable for %s: %s", stock_id, exc)
+        return pd.DataFrame()
+    if not rows:
+        return pd.DataFrame()
+    info["_price_source"] = "FinMind TaiwanStockPrice"
+    frame = pd.DataFrame(rows)
+    frame["date"] = pd.to_datetime(frame["date"])
+    return frame.set_index("date")
+
+
+def _price_history(snapshot, stock_id, info):
+    frame = _fetch_price_history(snapshot, stock_id, info)
+    key = "daily_unadjusted_v1"
+    old = cache_get(stock_id, key, max_age_sec=MAX_AGE)
+    previous = old.get("rows", []) if isinstance(old, dict) else []
+    if not frame.empty:
+        frame = frame.loc[~frame.index.duplicated(keep="last")].sort_index()
+        if "volume" in frame:
+            frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce")
+        # Keep the exchange-local calendar day when serialising tz-aware prices.
+        fields = [k for k in ("low", "close", "high", "volume") if k in frame]
+        rows = [
+            {"date": day.date().isoformat(), **{
+                k: float(v) if pd.notna(v) and math.isfinite(float(v)) else None
+                for k, v in values.items()
+            }}
+            for day, values in frame[fields].tail(370).to_dict("index").items()
+        ]
+        if not previous or rows[-1]["date"] >= previous[-1]["date"]:
+            latest = {row["date"]: row["close"] for row in rows}
+            changes = [
+                r["date"] for r in previous
+                if r["date"] in latest and abs(r["close"] - latest[r["date"]]) > 0.005
+            ]
+            if changes:
+                info["_revised_closes"] = changes
+            cache_set(stock_id, key, {
+                "rows": rows,
+                "source": info.get("_price_source", "Yahoo Finance"),
+                "fetched_at": datetime.now().astimezone().isoformat(),
+            })
+            return frame
+    if previous:
+        last = datetime.fromisoformat(previous[-1]["date"]).date()
+        if 0 <= (datetime.now().date() - last).days <= 7:
+            info["_price_source"] = old.get("source") or "Yahoo Finance"
+            info["_price_stale"] = True
+            info["_price_fetched_at"] = old.get("fetched_at")
+            restored = pd.DataFrame(previous)
+            restored["date"] = pd.to_datetime(restored["date"])
+            return restored.set_index("date")
+    return frame
 
 
 def get_price_data(
@@ -124,110 +209,62 @@ def get_price_data(
         periods = {"3m": 90, "6m": 180, "1y": 365}
     results: Dict[str, Any] = {}
     ticker_symbol = f"{stock_id}{_suffix(market)}"
-    try:
-        if snapshot is None:
-            from services.market_snapshot import MarketDataSnapshot
+    if snapshot is None:
+        from services.market_snapshot import MarketDataSnapshot
 
-            snapshot = MarketDataSnapshot(stock_id, market or "")
-        info: Dict[str, Any] = {}
-        try:
-            info = snapshot.info()
-        except YFINANCE_EXCEPTIONS as e:
-            logger.warning("price info fetch warning for %s: %s", ticker_symbol, e)
-        full_history = snapshot.history(period="1y")
-        if full_history is None or full_history.empty:
-            logger.warning(
-                "Yahoo Finance returned no price history for %s", ticker_symbol
-            )
-            return {
-                label: {
-                    "df": pd.DataFrame(),
-                    "chart": None,
-                    "charts": {},
-                    "high": None,
-                    "low": None,
-                }
-                for label in periods
-            }, info
-        full_history = full_history.sort_index().rename(
-            columns={
-                "Open": "open",
-                "High": "high",
-                "Low": "low",
-                "Close": "close",
-                "Volume": "volume",
-            }
-        )
-        latest = pd.Timestamp(full_history.index[-1])
-        for label, days in periods.items():
-            cutoff = latest - pd.Timedelta(days=days)
-            df = full_history[full_history.index >= cutoff].copy()
-            if df.empty:
-                results[label] = {
-                    "df": df,
-                    "chart": None,
-                    "charts": {},
-                    "high": None,
-                    "low": None,
-                }
-                continue
-            chart_path = _plot_price_chart(
-                df, stock_id, label, artifact_dir=artifact_dir, language=language
-            )
-            chart_variants = {}
-            if label == "1y":
-                for m in ("price", "ma", "full"):
-                    chart_variants[m] = _plot_price_chart(
-                        df,
-                        stock_id,
-                        label,
-                        mode=m,
-                        artifact_dir=artifact_dir,
-                        language=language,
-                    )
-            high_idx = df["high"].idxmax()
-            low_idx = df["low"].idxmin()
+        snapshot = MarketDataSnapshot(stock_id, market or "")
+    try:
+        info = dict(snapshot.info() or {})
+    except YFINANCE_EXCEPTIONS as exc:
+        logger.warning("price info fetch warning for %s: %s", ticker_symbol, exc)
+        info = {}
+    full_history = _price_history(snapshot, stock_id, info)
+    if full_history.empty:
+        return {}, info
+    latest = pd.Timestamp(full_history.index[-1])
+    for label, days in periods.items():
+        cutoff = latest - pd.Timedelta(days=days)
+        df = full_history[full_history.index >= cutoff].copy()
+        if df.empty:
             results[label] = {
                 "df": df,
-                "chart": chart_path,
-                "charts": chart_variants,
-                "high": {
-                    "date": str(high_idx.date()),
-                    "price": round(float(df.loc[high_idx, "high"]), 2),
-                },
-                "low": {
-                    "date": str(low_idx.date()),
-                    "price": round(float(df.loc[low_idx, "low"]), 2),
-                },
+                "chart": None,
+                "charts": {},
+                "high": None,
+                "low": None,
             }
-        return results, info
-    except YFINANCE_EXCEPTIONS as e:
-        logger.error(
-            "price data fetch failed for %s: %s", ticker_symbol, e, exc_info=True
+            continue
+        chart_path = _plot_price_chart(
+            df, stock_id, label, artifact_dir=artifact_dir, language=language
         )
-        return {
-            "3m": {
-                "df": pd.DataFrame(),
-                "chart": None,
-                "charts": {},
-                "high": None,
-                "low": None,
+        chart_variants = {}
+        if label == "1y":
+            chart_variants["full"] = chart_path
+            for m in ("price", "ma"):
+                chart_variants[m] = _plot_price_chart(
+                    df,
+                    stock_id,
+                    label,
+                    mode=m,
+                    artifact_dir=artifact_dir,
+                    language=language,
+                )
+        high_idx = df["high"].idxmax()
+        low_idx = df["low"].idxmin()
+        results[label] = {
+            "df": df,
+            "chart": chart_path,
+            "charts": chart_variants,
+            "high": {
+                "date": str(high_idx.date()),
+                "price": round(float(df.loc[high_idx, "high"]), 2),
             },
-            "6m": {
-                "df": pd.DataFrame(),
-                "chart": None,
-                "charts": {},
-                "high": None,
-                "low": None,
+            "low": {
+                "date": str(low_idx.date()),
+                "price": round(float(df.loc[low_idx, "low"]), 2),
             },
-            "1y": {
-                "df": pd.DataFrame(),
-                "chart": None,
-                "charts": {},
-                "high": None,
-                "low": None,
-            },
-        }, {}
+        }
+    return results, info
 
 
 @_plot_locked
@@ -245,16 +282,15 @@ def _plot_price_chart(
     ax1.plot(
         df.index,
         df["close"],
-        "b-",
+        color="#15669D",
         linewidth=1.5,
         label="Close" if english else "收盤價",
     )
-    ax1.fill_between(df.index, df["close"], alpha=0.1, color="blue")
     if mode in ("ma", "full"):
         for period, color, lw, name in [
-            (20, "#FF9800", 1, "20-day MA" if english else "月線(20)"),
-            (60, "#9C27B0", 1, "60-day MA" if english else "季線(60)"),
-            (200, "#F44336", 1, "200-day MA" if english else "年線(200)"),
+            (20, "#FF9800", 1, "20-day MA" if english else "20 日均線"),
+            (60, "#9C27B0", 1, "60-day MA" if english else "60 日均線"),
+            (200, "#F44336", 1, "200-day MA" if english else "200 日均線"),
         ]:
             if len(df) >= period:
                 sma = df["close"].rolling(window=period).mean()
@@ -262,45 +298,33 @@ def _plot_price_chart(
                     df.index, sma, color=color, linewidth=lw, alpha=0.7, label=name
                 )
     ax1.set_ylabel("Price (TWD)" if english else "價格 (元)", fontsize=11)
-    ax1.legend(loc="upper left")
-    ax1.grid(True, alpha=0.3)
-    ax1.xaxis.set_major_formatter(mdates.DateFormatter("%m/%d"))
-    high_idx = df["high"].idxmax()
-    low_idx = df["low"].idxmin()
-    ax1.annotate(
-        f"H: {df.loc[high_idx, 'high']:.1f}",
-        xy=(high_idx, df.loc[high_idx, "high"]),
-        xytext=(10, 10),
-        textcoords="offset points",
-        fontsize=9,
-        color="red",
-        fontweight="bold",
-        arrowprops=dict(arrowstyle="->", color="red"),
-    )
-    ax1.annotate(
-        f"L: {df.loc[low_idx, 'low']:.1f}",
-        xy=(low_idx, df.loc[low_idx, "low"]),
-        xytext=(10, -15),
-        textcoords="offset points",
-        fontsize=9,
-        color="green",
-        fontweight="bold",
-        arrowprops=dict(arrowstyle="->", color="green"),
-    )
+    ax1.grid(True, axis="y", alpha=0.24)
+    tz = getattr(df.index, "tz", None)
+    ax1.xaxis.set_major_locator(mdates.AutoDateLocator(tz=tz, minticks=4, maxticks=9))
+    ax1.xaxis.set_major_formatter(mdates.DateFormatter("%m/%d", tz=tz))
+    high = max(df["close"].max(), df["high"].max())
+    low = min(df["close"].min(), df["low"].min())
+    span = max(high - low, high * 0.02, 0.01)
+    bottom = max(0, low - span * 0.1)
+    ax1.set_ylim(bottom, high + span * 0.24)
+    ax1.fill_between(df.index, df["close"], bottom, alpha=0.075, color="#15669D")
+    ax1.legend(loc="upper left", ncol=4, fontsize=9, frameon=False)
+    ax1.set_title(f"H  {high:,.2f}     L  {low:,.2f}", loc="right", color="#526779", fontsize=11, pad=11)
     if mode == "full" and "volume" in df.columns and df["volume"].sum() > 0:
         ax2 = ax1.twinx()
-        ax2.bar(df.index, df["volume"] / 1e6, alpha=0.2, color="gray", width=0.8)
+        ax2.bar(df.index, df["volume"] / 1e6, alpha=0.22, color="#526779", width=0.8)
+        ax2.set_ylim(0, df["volume"].max() / 1e6 * 3.2)
         ax2.set_ylabel("Volume (millions)" if english else "成交量 (百萬)", fontsize=10)
     labels_map = (
         {"3m": "3 months", "6m": "6 months", "1y": "1 year"}
         if english
         else {"3m": "近3個月", "6m": "近6個月", "1y": "近1年"}
     )
-    plt.title(
+    ax1.set_title(
         f"{stock_id} Price Trend ({labels_map.get(label, label)})"
         if english
         else f"{stock_id} 股價走勢 ({labels_map.get(label, label)})",
-        fontsize=13,
+        fontsize=13, loc="left", pad=11,
     )
     plt.tight_layout()
     _save_chart_atomic(path)
@@ -317,7 +341,7 @@ def get_revenue_data(
     records = []
     try:
         records = get_official_revenue(stock_id, market or "")
-    except (OfficialNetworkError, OfficialDataMissing) as exc:
+    except OfficialSourceError as exc:
         logger.warning("official revenue unavailable for %s: %s", stock_id, exc)
     # TWSE/TPEx OpenAPI publishes the latest month only.  Use the official MOPS
     # archive to supply the preceding months so charts and revenue comparisons
@@ -334,7 +358,7 @@ def get_revenue_data(
                 months=24,
                 latest_record=latest_record,
             )
-        except (OfficialNetworkError, OfficialDataMissing) as exc:
+        except OfficialSourceError as exc:
             logger.warning(
                 "official revenue history unavailable for %s; keeping latest month: %s",
                 stock_id,
@@ -374,8 +398,13 @@ def get_revenue_data(
                 }
             )
             records = list(merged.values())
+            if fallback_records and any(
+                item.get("status") in {"official", "stale"} for item in records
+            ):
+                _enrich_comparisons(records)
     if not records:
         records = _fetch_revenue_yfinance(stock_id, market)
+    records = reconcile(stock_id, "revenue", records)
     records.sort(key=lambda x: (x.get("year", 0), x.get("month", 0)))
     chart_path = _plot_revenue_chart(
         records, stock_id, artifact_dir=artifact_dir, language=language
@@ -464,53 +493,48 @@ def _plot_revenue_chart(
     if not records:
         return None
     path = _chart_path(stock_id, "revenue", artifact_dir)
-    labels = [f"{r.get('year', 0)}/{r['month']:02d}" for r in records]
-    revenues = [r["revenue"] / 1e5 for r in records]
-    moms = [r["mom"] if r["mom"] is not None else 0 for r in records]
-    yoys = [r["yoy"] if r["yoy"] is not None else 0 for r in records]
+    # Use a calendar axis so missing months break the lines instead of joining them.
+    records = records[-24:]
+    values = {r["year"] * 12 + r["month"] - 1: r for r in records}
+    periods = range(max(min(values), max(values) - 23), max(values) + 1)
+    revenues = [values[m]["revenue"] / 1e5 if m in values else float("nan") for m in periods]
+    xs = range(len(periods))
     fig, (ax1, ax2) = plt.subplots(
-        2, 1, figsize=(12, 8), gridspec_kw={"height_ratios": [3, 2]}
+        2, 1, figsize=(10, 6.4), sharex=True, gridspec_kw={"height_ratios": [3, 2]}
     )
-    colors = ["#2196F3" if i % 2 == 0 else "#1976D2" for i in range(len(revenues))]
-    ax1.bar(range(len(revenues)), revenues, color=colors, alpha=0.8, width=0.6)
     english = language == "en"
-    ax1.set_ylabel("Revenue (TWD 100m)" if english else "營收 (億元)", fontsize=11)
-    ax1.set_xticks(range(len(labels)))
-    ax1.set_xticklabels(labels, rotation=45, fontsize=8)
-    for i, v in enumerate(revenues):
-        ax1.text(i, v + max(revenues) * 0.01, f"{v:.1f}", ha="center", fontsize=7)
-    ax1.grid(True, alpha=0.3, axis="y")
-    ax2.plot(
-        range(len(moms)),
-        moms,
-        "g-o",
-        linewidth=1.5,
-        markersize=4,
-        label="MoM (%)" if english else "月增率 (MoM %)",
+    bars = ax1.bar(xs, revenues, color="#3384B9", width=0.67)
+    ax1.set_ylabel("Revenue (TWD 100m)" if english else "營收 (億元)", fontsize=12)
+    ax1.set_title(
+        f"{stock_id} Monthly Revenue" if english else f"{stock_id} 每月營收",
+        fontsize=15, loc="left", pad=13,
     )
-    ax2.plot(
-        range(len(yoys)),
-        yoys,
-        "r-s",
-        linewidth=1.5,
-        markersize=4,
-        label="YoY (%)" if english else "年增率 (YoY %)",
-    )
-    ax2.axhline(y=0, color="gray", linestyle="--", linewidth=0.8)
-    ax2.set_ylabel("Change (%)" if english else "增減率 (%)", fontsize=11)
-    ax2.set_xlabel("Period" if english else "年月", fontsize=11)
-    ax2.set_xticks(range(len(labels)))
-    ax2.set_xticklabels(labels, rotation=45, fontsize=8)
-    ax2.legend(fontsize=10)
-    ax2.grid(True, alpha=0.3)
-    plt.suptitle(
-        f"{stock_id} Monthly Revenue Analysis"
-        if english
-        else f"{stock_id} 每月營收分析",
-        fontsize=14,
-        y=1.01,
-    )
-    plt.tight_layout()
+    ax1.margins(y=0.2, x=0.025)
+    step = max(1, (len(xs) + 6) // 7)
+    ticks = list(reversed(range(len(xs) - 1, -1, -step)))
+    ax1.bar_label(bars, labels=[f"{v:,.1f}" if i in ticks and periods[i] in values else ""
+                                for i, v in enumerate(revenues)], padding=4, fontsize=10)
+    for axis in (ax1, ax2):
+        axis.grid(True, alpha=0.24, axis="y")
+        axis.set_axisbelow(True)
+    for field, color, marker, label in (
+        ("mom", "#09836F", "o", "MoM" if english else "月增率"),
+        ("yoy", "#C85130", "s", "YoY" if english else "年增率"),
+    ):
+        rates = [values.get(m, {}).get(field) for m in periods]
+        if any(rate is not None for rate in rates):
+            ax2.plot(xs, rates, color=color, marker=marker, linewidth=2, markersize=5, label=label)
+    ax2.axhline(y=0, color="#526779", linestyle="--", linewidth=0.8)
+    ax2.set_ylabel("Change (%)" if english else "增減率 (%)", fontsize=12)
+    ax2.set_xticks(ticks, [f"{periods[i] // 12}/{periods[i] % 12 + 1:02d}" for i in ticks])
+    if ax2.get_legend_handles_labels()[0]:
+        ax2.legend(loc="lower left", bbox_to_anchor=(0, 1), ncol=2, frameon=False)
+    else:
+        ax2.set_visible(False)
+        ax1.tick_params(labelbottom=True)
+        ax1.set_position([0.1, 0.1, 0.86, 0.79])
+    if ax2.get_visible():
+        fig.tight_layout(pad=1.4)
     _save_chart_atomic(path)
     plt.close()
     return path
@@ -524,9 +548,11 @@ def get_eps_data(
     official_financials: Optional[Dict[str, Any]] = None,
     language: str = "zh-TW",
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    cached = cache_get(stock_id, "eps_sources_v5", max_age_sec=86400)
-    if cached is not None:
-        records = cached
+    cached = cache_get(stock_id, "eps_sources_v8", max_age_sec=86400)
+    official = official_financials or {}
+    latest_expected = int(official.get("year") or 0) * 4 + int(official.get("quarter") or 0)
+    if cached and max(int(r["year"]) * 4 + int(r["quarter"]) for r in cached) >= latest_expected:
+        records = list(cached)
     else:
         records = []
         if ALLOW_HISTOCK_SCRAPING:
@@ -546,7 +572,14 @@ def get_eps_data(
         # Yahoo's high-level statement object can be empty or incomplete in
         # a hosted environment.  Fill only missing quarters from the
         # explicitly-labelled fallback, retaining Yahoo values where present.
-        if len(records) < 8:
+        periods = sorted({
+            int(item["year"]) * 4 + int(item["quarter"]) for item in records
+        })
+        if (
+            len(periods) < 8
+            or periods[-1] - periods[-8] != 7
+            or periods[-1] < latest_expected
+        ):
             try:
                 fallback_records = get_finmind_quarterly_eps(stock_id)
             except FinMindSourceError as exc:
@@ -559,16 +592,20 @@ def get_eps_data(
                     for item in fallback_records
                     if item.get("year") and item.get("quarter")
                 }
-                merged.update(
-                    {
-                        (int(item["year"]), int(item["quarter"])): item
-                        for item in records
-                        if item.get("year") and item.get("quarter")
-                    }
-                )
+                for item in records:
+                    key = (int(item["year"]), int(item["quarter"]))
+                    other = merged.get(key)
+                    if other and (
+                        item["eps"] * other["eps"] < 0
+                        or abs(item["eps"] - other["eps"]) > max(0.02, abs(item["eps"]) * 0.05)
+                    ):
+                        item = mark(item, "fallback", "單季 EPS 來源差異超過容許值。")
+                        item["eps_conflict"] = other["eps"]
+                    merged[key] = item
                 records = list(merged.values())
-        if records:
-            cache_set(stock_id, "eps_sources_v5", records)
+        records = reconcile(stock_id, "eps", records)
+        if records and not any(r.get("status") == "stale" for r in records):
+            cache_set(stock_id, "eps_sources_v8", records)
     official_eps = (official_financials or {}).get("official_cumulative_eps")
     if official_eps and official_financials.get("quarter") == 1:
         year = int(official_financials["year"])
@@ -660,51 +697,42 @@ def _fetch_eps_yfinance(
     if frame is None or frame.empty:
         return []
 
-    eps_rows = [row for row in ("Diluted EPS", "Basic EPS") if row in frame.index]
-    income_rows = [
-        row
-        for row in (
-            "Diluted NI Availto Com Stockholders",
-            "Net Income Common Stockholders",
-        )
-        if row in frame.index
-    ]
-    share_rows = [
-        row
-        for row in ("Diluted Average Shares", "Basic Average Shares")
-        if row in frame.index
+    eps_rows = [row for row in ("Basic EPS", "Diluted EPS") if row in frame.index]
+    # Prefer a matched share basis. A common-income proxy is the last resort.
+    earnings_pairs = [
+        ("Net Income Common Stockholders", "Basic Average Shares"),
+        ("Diluted NI Availto Com Stockholders", "Diluted Average Shares"),
+        ("Net Income Common Stockholders", "Diluted Average Shares"),
     ]
     records: Dict[tuple[int, int], Dict[str, Any]] = {}
+    frame = frame.loc[~frame.index.duplicated(), ~frame.columns.duplicated()]
+    frame = frame.apply(pd.to_numeric, errors="coerce").replace(
+        [float("inf"), float("-inf")], float("nan")
+    )
     for column in frame.columns:
-        timestamp = pd.Timestamp(column)
+        timestamp = pd.to_datetime(column, errors="coerce")
+        if pd.isna(timestamp) or timestamp.month not in (3, 6, 9, 12):
+            continue
         year = int(timestamp.year)
         quarter = (int(timestamp.month) - 1) // 3 + 1
         value = None
+        basis = ""
         for row in eps_rows:
             candidate = frame.loc[row, column]
             if pd.notna(candidate):
-                value = float(candidate)
+                value, basis = float(candidate), row
                 break
         if value is None:
-            net_income = next(
-                (
-                    float(frame.loc[row, column])
-                    for row in income_rows
-                    if pd.notna(frame.loc[row, column])
-                ),
-                None,
-            )
-            shares = next(
-                (
-                    float(frame.loc[row, column])
-                    for row in share_rows
-                    if pd.notna(frame.loc[row, column])
-                ),
-                None,
-            )
-            if net_income is not None and shares is not None and shares > 0:
-                value = net_income / shares
-        if value is None or not pd.notna(value):
+            for income_label, shares_label in earnings_pairs:
+                if income_label not in frame.index or shares_label not in frame.index:
+                    continue
+                income = frame.loc[income_label, column]
+                shares = frame.loc[shares_label, column]
+                if pd.notna(income) and pd.notna(shares) and shares > 0:
+                    value = float(income) / float(shares)
+                    basis = f"{income_label} / {shares_label}"
+                    break
+        if value is None or not math.isfinite(value):
             continue
         records[(year, quarter)] = {
             "year": year,
@@ -719,7 +747,7 @@ def _fetch_eps_yfinance(
             ),
             "unit": "TWD_per_share",
             "status": "fallback",
-            "note": "官方 OpenAPI 僅提供當期累計值時，以 Yahoo 單季資料補足歷史序列。",
+            "note": f"Yahoo 單季 EPS 採用 {basis}。",
         }
         records[(year, quarter)]["data_value"] = {
             "value": records[(year, quarter)]["eps"],
@@ -744,24 +772,28 @@ def _plot_eps_chart(
     if not records:
         return None
     path = _chart_path(stock_id, "eps", artifact_dir)
-    labels = [r["label"] for r in records]
+    records = records[-20:]
+    labels = [f"{r['year']} Q{r['quarter']}" for r in records]
     eps_values = [r["eps"] for r in records]
-    fig, ax = plt.subplots(figsize=(10, 5))
-    colors = ["#4CAF50" if v >= 0 else "#F44336" for v in eps_values]
-    ax.bar(range(len(eps_values)), eps_values, color=colors, alpha=0.8, width=0.5)
-    ax.axhline(y=0, color="gray", linestyle="-", linewidth=0.5)
+    fig, ax = plt.subplots(figsize=(10, 6.4))
+    colors = ["#148777" if v >= 0 else "#C85130" for v in eps_values]
+    bars = ax.bar(range(len(records)), eps_values, color=colors, width=0.62)
+    ax.axhline(y=0, color="#526779", linewidth=0.8)
     english = language == "en"
     ax.set_ylabel("EPS (TWD)" if english else "EPS (元)", fontsize=12)
-    ax.set_xticks(range(len(labels)))
-    ax.set_xticklabels(labels, rotation=45, fontsize=9)
-    for i, v in enumerate(eps_values):
-        offset = 0.1 if v >= 0 else -0.4
-        ax.text(i, v + offset, f"{v:.2f}", ha="center", fontsize=9, fontweight="bold")
-    ax.grid(True, alpha=0.3, axis="y")
-    plt.title(
-        f"{stock_id} Quarterly EPS" if english else f"{stock_id} 各季 EPS", fontsize=14
+    step = max(1, (len(records) + 9) // 10)
+    ticks = list(reversed(range(len(records) - 1, -1, -step)))
+    ax.set_xticks(ticks, [labels[i] for i in ticks], rotation=35, ha="right", fontsize=11)
+    ax.margins(y=0.18, x=0.025)
+    ax.bar_label(bars, fmt="%.2f", padding=4, fontsize=10,
+                 rotation=90 if max(map(abs, eps_values)) >= 10 and len(records) > 12 else 0)
+    ax.grid(True, alpha=0.24, axis="y")
+    ax.set_axisbelow(True)
+    ax.set_title(
+        f"{stock_id} Quarterly EPS" if english else f"{stock_id} 各季 EPS",
+        fontsize=15, loc="left", pad=13,
     )
-    plt.tight_layout()
+    fig.tight_layout(pad=1.4)
     _save_chart_atomic(path)
     plt.close()
     return path
@@ -819,10 +851,6 @@ def get_basic_stock_info(
             result["current_price"] = info["currentPrice"]
         elif "regularMarketPrice" in info and info["regularMarketPrice"] is not None:
             result["current_price"] = info["regularMarketPrice"]
-        elif (
-            result.get("is_etf") and "navPrice" in info and info["navPrice"] is not None
-        ):
-            result["current_price"] = info["navPrice"]
         if "previousClose" in info:
             result["prev_close"] = info["previousClose"]
         if "marketCap" in info:
@@ -869,8 +897,6 @@ def get_basic_stock_info(
             "revenuePerShare",
             "bookValue",
             "priceToBook",
-            "forwardPE",
-            "forwardEps",
             "dividendYield",
             "payoutRatio",
             "beta",
@@ -896,11 +922,15 @@ def get_basic_stock_info(
 
         # ETF-specific fields
         if result["is_etf"]:
-            if "navPrice" in info:
-                result["nav_price"] = info["navPrice"]
+            try:
+                nav = float(info.get("navPrice"))
+            except (ValueError, TypeError, OverflowError):
+                nav = None
+            if nav and math.isfinite(nav) and nav > 0:
+                result["nav_price"] = nav
             if "annualReportExpenseRatio" in info:
                 result["expense_ratio"] = info["annualReportExpenseRatio"]
-            if "totalAssets" in info:
+            if info.get("totalAssets") is not None:
                 result["total_assets"] = info["totalAssets"]
             if "category" in info:
                 result["etf_category"] = info["category"]

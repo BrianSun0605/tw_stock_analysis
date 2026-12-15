@@ -264,6 +264,7 @@ class PDFReport:
         translations = {
             "營收衰退": "Revenue contraction",
             "成長放緩": "Growth deceleration",
+            "獲利波動": "Earnings variability",
             "高估值": "High valuation",
             "估值偏低": "Low valuation reference",
             "PEG 過高": "High PEG",
@@ -299,6 +300,8 @@ class PDFReport:
         """Translate the analyser's risk-message templates without touching raw data."""
         message = str(value or "No detail provided")
         exact = {
+            "獲利集中或跨年差異大，歷史本益比情境不納入健康度。": "Earnings are concentrated or variable. P/E valuation excluded from health.",
+            "採過去兩組四季盈餘比較，無法推論未來成長。": "Growth compares two consecutive four-quarter periods and may not persist.",
             "本益比數據不足，無法計算 PEG": "P/E data is insufficient; PEG cannot be calculated.",
             "需要兩組完整且連續的四季 EPS 才能計算成長率": "Two complete, consecutive sets of four quarterly EPS observations are required to calculate growth.",
             "EPS 成長率為負或零，PEG 不具參考意義": "EPS growth is zero or negative, so PEG has no reference value.",
@@ -391,23 +394,12 @@ class PDFReport:
 
         fair = value.get("fair_price_range") or {}
         health = value.get("health_score") or {}
-        overall = value.get("overall_rating") or {}
         quality = value.get("quality_score") or {}
         peg = value.get("peg") or {}
         revenue = value.get("revenue_growth") or {}
         margin = value.get("margin_of_safety") or {}
         warnings = value.get("risk_warnings") or []
         lines = [f"{self._english_name()} valuation analysis"]
-
-        overall_score = overall.get("score")
-        if overall_score is None:
-            lines.append(
-                f"Overall rating: Insufficient data (coverage {float(overall.get('coverage') or 0) * 100:.0f}%)."
-            )
-        elif overall.get("rating"):
-            lines.append(
-                f"Overall rating: {overall['rating']} ({overall_score} points)."
-            )
 
         health_score = health.get("total_score")
         if health_score is None:
@@ -420,13 +412,8 @@ class PDFReport:
             )
 
         piotroski = quality.get("piotroski_f_score")
-        pi_details = quality.get("piotroski_details") or {}
-        if piotroski is None:
-            lines.append(
-                f"Piotroski F-Score: Insufficient data ({pi_details.get('available_count', 0)} of 9 signals available)."
-            )
-        else:
-            lines.append(f"Piotroski F-Score: {piotroski}/9.")
+        if piotroski is not None:
+            lines.append(f"Piotroski-style annual screen {piotroski}/9.")
 
         graham = quality.get("graham_number")
         current_price = fair.get("current_price")
@@ -474,19 +461,7 @@ class PDFReport:
 
         peg_value = peg.get("peg")
         if isinstance(peg_value, (int, float)):
-            if peg_value < 1:
-                peg_assessment = (
-                    "growth is sufficient to support the P/E under this reference"
-                )
-            elif peg_value <= 2:
-                peg_assessment = (
-                    "growth and valuation are broadly aligned under this reference"
-                )
-            else:
-                peg_assessment = (
-                    "review whether growth can continue to support valuation"
-                )
-            lines.append(f"PEG {peg_value}: {peg_assessment}.")
+            lines.append(f"Historical PEG of {peg_value} uses past EPS growth only.")
 
         recent_yoy = revenue.get("avg_recent_yoy_pct")
         if isinstance(recent_yoy, (int, float)):
@@ -581,6 +556,37 @@ class PDFReport:
         )
         self.pdf.set_text_color(0, 0, 0)
 
+    def _feed_notes(self, english=False):
+        info = getattr(self, "price_info", {}) or {}
+        labels = []
+        if info.get("price_date"):
+            labels.append(("Last trading date" if english else "行情日期", info["price_date"]))
+        if info.get("_price_source"):
+            labels.append(("Price source" if english else "行情來源", info["_price_source"]))
+        if info.get("_price_stale"):
+            labels.append(
+                ("Price freshness", "Cached close, valuation paused") if english
+                else ("行情時效", "舊快取，已停用價格估算")
+            )
+        changes = info.get("_revised_closes", [])
+        if changes:
+            labels.append(("Revised closes" if english else "收盤價變動日", ", ".join(changes[-3:])))
+        for name, records in (
+            ("EPS", getattr(self, "eps_data", None)),
+            ("Revenue" if english else "營收", getattr(self, "revenue_data", None)),
+        ):
+            for field, description in (
+                ("revision", "changed" if english else "快照變動"),
+                ("eps_conflict", "sources disagree" if english else "來源差異"),
+            ):
+                dates = [
+                    str(row.get("observed_at") or row.get("label") or "-")
+                    for row in records or [] if field in row
+                ]
+                if dates:
+                    labels.append((f"{name} {description}", ", ".join(dates[-3:])))
+        return labels
+
     def _add_english_profile(self):
         self.pdf.add_page()
         self._section_title("Security Profile")
@@ -602,6 +608,7 @@ class PDFReport:
         ]
         if info.get("current_price") is not None:
             fields.append(("Reference price", f"TWD {info['current_price']:.2f}"))
+        fields.extend(self._feed_notes(english=True))
         if info.get("nav_price") is not None:
             fields.append(("NAV", f"TWD {info['nav_price']:.2f}"))
         if info.get("total_assets") is not None:
@@ -612,9 +619,11 @@ class PDFReport:
             ("52-week high", "fiftyTwoWeekHigh"),
             ("52-week low", "fiftyTwoWeekLow"),
             ("Market capitalization", "marketCap"),
-            ("Trailing P/E", "trailingPE"),
+            ("Estimated trailing P/E", "trailingPE"),
             ("Price-to-book", "priceToBook"),
         ):
+            if info.get("is_etf") and key in {"trailingPE", "priceToBook", "marketCap"}:
+                continue
             item = (
                 self.price_info.get(key) if isinstance(self.price_info, dict) else None
             )
@@ -689,17 +698,36 @@ class PDFReport:
                     self._font("B", 11)
                     self.pdf.cell(0, 7, title, new_x="LMARGIN", new_y="NEXT")
                     self.pdf.image(chart, x=14, w=175)
-        self.pdf.ln(5)
-        self._font("B", 13)
-        self.pdf.cell(0, 8, "Model status", new_x="LMARGIN", new_y="NEXT")
-        growth = (self.model_assessments or {}).get("growth") or {}
-        safety = (self.model_assessments or {}).get("safety") or {}
-        self._font("", 10)
-        self._multi_cell(
-            0,
-            6,
-            f"Growth assessment status: {growth.get('status', 'unavailable')}. Financial safety assessment status: {safety.get('status', 'unavailable')}. Experimental results are not formal ratings unless independently validated.",
+
+    @staticmethod
+    def _sector_rows(safety, english=False):
+        if safety.get("model_version") != "financial_sector_v1":
+            return []
+        labels = {
+            "equity_assets": ("合併權益／資產", "Consolidated equity / assets"),
+            "income_assets_ytd": ("累計淨利／期末資產", "YTD profit / closing assets"),
+            "comprehensive_assets_ytd": ("累計綜合損益／期末資產", "YTD comprehensive income / assets"),
+            "loans_deposits": ("放款淨額／存款及匯款", "Net loans / deposits and remittances"),
+        }
+        rows = [
+            (labels[key][int(english)], f"{item['value']:.3%}")
+            for key, item in safety.get("components", {}).items()
+            if key in labels and item.get("value") is not None
+        ]
+        if safety.get("peer_median") is not None:
+            label = "Peer median equity ratio" if english else "同業權益比中位數"
+            rows.append((label, f"{safety['peer_median']:.3%} (n={safety['peer_count']})"))
+        flags = {
+            "nonpositive_equity": ("權益非正", "Nonpositive equity"),
+            "below_median_equity": ("權益比低於同業中位數", "Below peer equity median"),
+            "net_loss": ("本期淨損", "YTD loss"),
+            "comprehensive_loss": ("本期綜合損失", "YTD comprehensive loss"),
+        }
+        rows.extend(
+            ("Review" if english else "待查項目", flags[key][int(english)])
+            for key in safety.get("flags", []) if key in flags
         )
+        return rows
 
     def _add_english_model_assessments(self):
         self.pdf.add_page()
@@ -707,52 +735,42 @@ class PDFReport:
         assessments = self.model_assessments or {}
         growth = assessments.get("growth") or {}
         safety = assessments.get("safety") or {}
-        rows = [
-            ("Growth target", "Next rolling 12-month revenue growth"),
-            ("Formal growth rating", growth.get("rating") or "Not validated"),
-            (
-                "Growth reference tier",
-                growth.get("reference_rating")
-                or growth.get("experimental_rating")
-                or "Not available",
-            ),
-            (
-                "Experimental growth grade",
-                growth.get("experimental_rating") or "Not available",
-            ),
-            (
-                "Growth estimate",
-                f"{growth.get('prediction_pct')}%"
-                if growth.get("prediction_pct") is not None
-                else "Not available",
-            ),
-            ("Growth status", growth.get("status") or "Unavailable"),
-            ("Formal financial-safety rating", safety.get("rating") or "Not validated"),
-            (
-                "Financial-structure reference tier",
-                safety.get("reference_rating") or "Not available",
-            ),
-            (
-                "Experimental safety grade",
-                safety.get("experimental_rating") or "Not available",
-            ),
-            (
-                "Financial-safety score",
-                str(
-                    safety.get("score")
-                    if safety.get("score") is not None
-                    else "Not available"
-                ),
-            ),
-            ("Financial-safety status", safety.get("status") or "Unavailable"),
-        ]
-        self._render_table((78, 112), rows, font_size=9)
+        rows = []
+        growth_tier = growth.get("reference_rating") or growth.get("experimental_rating")
+        if growth_tier:
+            rows.append(("Growth reference tier", growth_tier))
+        if growth.get("prediction_pct") is not None:
+            rows.append(("Estimated 12-month revenue growth", f"{growth['prediction_pct']}%"))
+            interval = growth.get("prediction_interval_80") or {}
+            if all(interval.get(key) is not None for key in ("low_pct", "high_pct")):
+                rows.append(("Residual range P10 to P90", f"{interval['low_pct']}% to {interval['high_pct']}%"))
+            if growth.get("within_training_range") is False:
+                rows.append(("Warning", "An input exceeds four training standard deviations."))
+        elif not self.stock_info.get("is_etf"):
+            rows.append(("Growth model", "Requires 24 consecutive months and valid comparison bases."))
+        if "non_overlapping_labels" in growth.get("validation_failures", []):
+            rows.append(("Revenue model", "Legacy validation and test periods overlap. Reference only."))
+        rows.extend(self._sector_rows(safety, english=True))
+        if safety.get("model_version") == "financial_sector_v1":
+            rows.append(("Financial sector", "Accounting ratios only. No regulatory solvency inference."
+                         if safety.get("components") else "Aligned consolidated statements unavailable."))
+        tier = safety.get("reference_rating") or safety.get("experimental_rating")
+        if tier:
+            rows.append(("Financial-structure reference tier", tier))
+        if safety.get("score") is not None:
+            rows.append((safety.get("score_label") or "Structural screen", str(safety["score"])))
+        if safety.get("statement_period"):
+            rows.append(("Statement period", str(safety["statement_period"])))
+        if safety.get("coverage") is not None and (safety.get("formula") or safety.get("components")):
+            rows.append(("Input coverage", f"{safety['coverage']:.0%}"))
+        if rows:
+            self._render_table((78, 112), rows, font_size=9)
         self.pdf.ln(4)
         self._font("", 10)
         self._multi_cell(
             0,
             6,
-            "Formal ratings remain blank until pre-defined historical validation gates are passed. Displayed reference tiers are transparent research/education outputs, not investment recommendations, credit ratings, or bankruptcy probabilities.",
+            "Reference tiers still require historical validation. They cannot establish a credit rating, bankruptcy probability or expected return.",
         )
         growth_formula = growth.get("formula") or {}
         safety_formula = safety.get("formula") or {}
@@ -826,9 +844,12 @@ class PDFReport:
             [
                 (
                     "Latest period",
-                    f"{latest.get('year', 'N/A')}-{latest.get('month', 'N/A')}",
+                    self._latest_revenue_date() if latest else "Unavailable",
                 ),
-                ("Latest revenue", str(latest.get("revenue", "Unavailable"))),
+                (
+                    "Latest revenue (TWD thousands)",
+                    str(latest.get("revenue", "Unavailable")),
+                ),
                 (
                     "Year-over-year change",
                     f"{latest.get('yoy')}%"
@@ -852,7 +873,7 @@ class PDFReport:
             self.pdf.cell(0, 7, "Recent monthly records", new_x="LMARGIN", new_y="NEXT")
             headers = [
                 ("Period", 30),
-                ("Revenue", 45),
+                ("Revenue (TWD 000s)", 45),
                 ("MoM", 30),
                 ("YoY", 30),
                 ("Source", 45),
@@ -869,7 +890,7 @@ class PDFReport:
                 revenue = item.get("revenue")
                 values = [
                     period,
-                    f"TWD {float(revenue):,.0f}"
+                    f"{float(revenue):,.3f}"
                     if isinstance(revenue, (int, float))
                     else "Unavailable",
                     f"{float(item['mom']):+.1f}%"
@@ -986,16 +1007,32 @@ class PDFReport:
         self._section_title("ETF Structure" if is_etf else "Valuation Analysis")
         if is_etf:
             info = self.stock_info
+            premium = info.get("premium_pct") if info.get("nav_status") == "matched" else None
+            expense = info.get("expense_ratio")
             rows = [
-                ("NAV", str(info.get("nav_price", "Unavailable"))),
-                ("Premium / discount", str(info.get("premium_pct", "Unavailable"))),
-                ("Expense ratio", str(info.get("expense_ratio", "Unavailable"))),
+                ("NAV", str(info.get("nav_price") or "Unavailable")),
+                (
+                    "Premium / discount",
+                    f"{premium:+.2f}%" if premium is not None else "Unavailable",
+                ),
+                (
+                    "Expense ratio",
+                    f"{expense:.3%}" if expense is not None else "Unavailable",
+                ),
                 (
                     "Assets under management",
-                    str(info.get("total_assets", "Unavailable")),
+                    str(info.get("total_assets") or "Unavailable"),
                 ),
-                ("Tracking index", str(info.get("tracking_index", "Unavailable"))),
+                ("Tracking index", str(info.get("tracking_index") or "Unavailable")),
             ]
+            if info.get("nav_source"):
+                rows.append(("NAV source", info["nav_source"]))
+            if info.get("nav_date"):
+                rows.append(("NAV valuation date", info["nav_date"]))
+            if info.get("nav_close") is not None:
+                rows.append(("Same-day closing price", str(info["nav_close"])))
+            if premium is None:
+                rows.append(("NAV alignment", "No verified same-day close. Premium excluded."))
             self._render_table((78, 112), rows)
             self._multi_cell(
                 0,
@@ -1006,35 +1043,56 @@ class PDFReport:
         value = self.valuation_analysis or {}
         fair = value.get("fair_price_range") or {}
         rows = [
-            ("Current P/E", str(fair.get("current_pe", "Unavailable"))),
-            ("Lower valuation reference", str(fair.get("cheap", "Unavailable"))),
-            ("Fair-value reference", str(fair.get("fair", "Unavailable"))),
-            ("Upper valuation reference", str(fair.get("expensive", "Unavailable"))),
-            (
-                "Margin-of-safety reference (0.8x)",
-                str(fair.get("margin_safety_8", "Unavailable")),
-            ),
-            ("TTM EPS used", str(fair.get("ttm_eps", "Unavailable"))),
+            (label, str(fair[key]))
+            for label, key in (
+                ("Estimated P/E", "current_pe"),
+                ("Trailing EPS", "ttm_eps"), ("EPS source", "ttm_source"),
+                ("Historical trading days", "sample_size"),
+                ("Largest quarter / trailing EPS (%)", "largest_quarter_pct"),
+                ("Historical P/E P25", "pe_p25"), ("Historical P/E P50", "pe_p50"),
+                ("Historical P/E P75", "pe_p75"),
+                ("Price scenario P25", "cheap"), ("Price scenario P50", "fair"),
+                ("Price scenario P75", "expensive"), ("Two-year annual average EPS", "two_year_eps"),
+                ("Two-year average EPS x P50", "two_year_price"),
+            ) if fair.get(key) is not None
         ]
-        self._render_table((78, 112), rows)
-        percentile_rows = [
-            ("Historical P/E 25th percentile", str(fair.get("pe_p25", "Unavailable"))),
-            ("Historical P/E median", str(fair.get("pe_p50", "Unavailable"))),
-            ("Historical P/E 75th percentile", str(fair.get("pe_p75", "Unavailable"))),
-            ("Historical P/E sample size", str(fair.get("sample_size", "Unavailable"))),
-        ]
-        if any(item[1] != "Unavailable" for item in percentile_rows):
-            self.pdf.ln(3)
-            self._font("B", 10)
-            self.pdf.cell(
-                0, 7, "Historical valuation inputs", new_x="LMARGIN", new_y="NEXT"
+        if rows:
+            self._render_table((78, 112), rows)
+        self._multi_cell(0, 6, self._valuation_note(value, english=True))
+        self._earnings_sensitivity(fair, english=True)
+
+    def _earnings_sensitivity(self, fair, english=False):
+        check = (fair or {}).get("earnings_check") or {}
+        if check.get("median_price") is not None:
+            label = (
+                f"{check['years']}-year median annual EPS"
+                if english else f"近 {check['years']} 年獲利中位數情境"
             )
-            self._render_table((78, 112), percentile_rows, font_size=8)
-        self._multi_cell(
-            0,
-            6,
-            "Valuation references use available historical assumptions and are not target prices or guaranteed fair values.",
-        )
+            self._multi_cell(0, 6, f"{label}  {check['median_eps']} × {fair['pe_p50']} = {check['median_price']:.2f}")
+        if check.get("flags"):
+            self._multi_cell(0, 6, (
+                "Earnings are concentrated or variable. Review one-off items. Valuation excluded from health."
+                if english else "獲利集中或跨年差異大，估值不計入健康度。請核對財報附註的非經常性損益。"
+            ))
+
+    @staticmethod
+    def _valuation_note(value, english=False):
+        notes = {
+            "missing": ("缺少可核對的近四季 EPS。", "Trailing EPS is unavailable."),
+            "source_stale": ("行情或單季 EPS 是舊快取，暫停估值。", "Stale price or quarterly EPS. Valuation paused."),
+            "source_conflict": ("單季 EPS 來源差異過大，暫停估值。", "Quarterly EPS sources disagree. Valuation paused."),
+            "nonpositive": ("近四季 EPS 非正值，無法套用本益比。", "Trailing EPS must be positive."),
+            "conflict": ("不同來源的 EPS 正負號不一致，暫停估值。", "EPS sources disagree on the sign."),
+            "stale": ("季報已逾預計申報期，暫停估值。", "A more recent earnings report is due."),
+            "short_history": ("有效本益比不足 60 個交易日，暫不估算區間。", "Fewer than 60 usable P/E observations."),
+            "available": (
+                "近四季 EPS 乘以歷史本益比分位，以申報期限近似資訊可得日。兩年情境改採近八季 EPS 合計除以二。",
+                "Trailing EPS times historical P/E quartiles using filing deadlines as proxies. The alternative uses eight quarters of EPS divided by two.",
+            ),
+        }
+        status = value.get("valuation_status")
+        default = "available" if (value.get("fair_price_range") or {}).get("fair") else "missing"
+        return notes.get(status, notes[default])[int(english)]
 
     def _add_english_health_quality_section(self):
         """Render the health and quality detail that Chinese reports already include."""
@@ -1043,8 +1101,7 @@ class PDFReport:
             return
         health = value.get("health_score") or {}
         quality = value.get("quality_score") or {}
-        overall = value.get("overall_rating") or {}
-        if not (health or quality or overall):
+        if not (health or quality):
             return
 
         self.pdf.add_page()
@@ -1064,15 +1121,6 @@ class PDFReport:
                         f"{float(health.get('coverage') or 0) * 100:.0f}%",
                     ),
                 ]
-            )
-        if overall.get("rating"):
-            score = overall.get("score")
-            health_rows.append(
-                (
-                    "Existing overall research rating",
-                    f"{overall['rating']}"
-                    + (f" ({score} / 100)" if score is not None else ""),
-                )
             )
         if health_rows:
             self._render_table((82, 108), health_rows)
@@ -1111,40 +1159,20 @@ class PDFReport:
                 )
             self._render_table((105, 85), rows, font_size=8)
 
-        self.pdf.ln(3)
-        self._font("B", 11)
-        self.pdf.cell(0, 7, "Quality models", new_x="LMARGIN", new_y="NEXT")
-        piotroski = quality.get("piotroski_f_score")
-        pi_details = quality.get("piotroski_details") or {}
-        altman = quality.get("altman_z_score")
-        graham = quality.get("graham_number")
         quality_rows = [
-            (
-                "Piotroski F-Score",
-                f"{piotroski} / 9"
-                if piotroski is not None
-                else f"Insufficient data ({pi_details.get('available_count', 0)} / 9 signals)",
-            ),
-            (
-                "Altman Z-Score",
-                str(altman)
-                if altman is not None
-                else "Insufficient data or not applicable",
-            ),
-            (
-                "Graham Number",
-                f"TWD {float(graham):,.2f}"
-                if isinstance(graham, (int, float))
-                else "Unavailable",
-            ),
+            (label, str(quality[key]))
+            for label, key in (
+                ("Piotroski-style annual screen (out of 9)", "piotroski_f_score"),
+                ("Altman Z-Score (annual)", "altman_z_score"),
+                ("Operating cash flow / net income", "cash_conversion"),
+                ("Graham Number (TWD)", "graham_number"),
+            ) if quality.get(key) is not None
         ]
-        self._render_table((82, 108), quality_rows)
-        self.pdf.ln(3)
-        self._multi_cell(
-            0,
-            6,
-            "Health, quality, valuation, growth, and financial-structure references answer different questions. They are not combined into a buy/sell conclusion.",
-        )
+        if quality_rows:
+            self.pdf.ln(3)
+            self._font("B", 11)
+            self.pdf.cell(0, 7, "Quality indicators", new_x="LMARGIN", new_y="NEXT")
+            self._render_table((82, 108), quality_rows)
 
     def _add_english_financial_metrics_section(self):
         """Show the financial fields and provenance omitted by the old English summary."""
@@ -1164,7 +1192,6 @@ class PDFReport:
             ("Total cash", "totalCash", "currency"),
             ("Total debt", "totalDebt", "currency"),
             ("Book value per share", "bookValue", "currency"),
-            ("Forward P/E", "forwardPE", "number"),
             ("Beta", "beta", "number"),
             ("52-week high", "fiftyTwoWeekHigh", "currency"),
             ("52-week low", "fiftyTwoWeekLow", "currency"),
@@ -1281,6 +1308,7 @@ class PDFReport:
                 ),
                 ("Interpretation", self._english_risk_message(peg.get("verdict"))),
             ]
+            rows = [row for row in rows if row[1] != "Unavailable"]
             self._render_table((82, 108), rows, font_size=8)
         if revenue:
             self.pdf.ln(3)
@@ -1376,16 +1404,14 @@ class PDFReport:
         self.pdf.add_page()
         self._section_title("Dividend Analysis")
         dividend = self.dividend_data or {}
+        annual = dividend.get("yield", dividend.get("latest_yield"))
+        average = dividend.get("avg_yield_3y")
         self._render_table(
             (78, 112),
             [
                 (
                     "Full-year dividend yield",
-                    str(
-                        dividend.get(
-                            "yield", dividend.get("latest_yield", "Unavailable")
-                        )
-                    ),
+                    f"{annual:.2f}%" if annual is not None else "Unavailable",
                 ),
                 (
                     "Consecutive dividend years",
@@ -1397,7 +1423,7 @@ class PDFReport:
                 ),
                 (
                     "Three-year average yield",
-                    str(dividend.get("avg_yield_3y", "Unavailable")),
+                    f"{average:.2f}%" if average is not None else "Unavailable",
                 ),
                 (
                     "Ex-dividend reference date",
@@ -1451,6 +1477,13 @@ class PDFReport:
         self._section_title("Public News Summary")
         items = (self.news_data or {}).get("items", [])
         analysis_summary = (self.news_data or {}).get("analysis_summary")
+        if (self.news_data or {}).get("sentiment_method") == "headline_context_v2":
+            counts = self.news_data.get("sentiment", {})
+            analysis_summary = (
+                f"Company headlines by context: {counts.get('positive', 0)} positive, "
+                f"{counts.get('negative', 0)} negative, {counts.get('neutral', 0)} neutral. "
+                "Industry and unattributed headlines are excluded."
+            )
         if analysis_summary:
             self._font("B", 11)
             self.pdf.cell(0, 7, "Source-backed summary", new_x="LMARGIN", new_y="NEXT")
@@ -1461,7 +1494,7 @@ class PDFReport:
             self._multi_cell(
                 0,
                 6,
-                "No verifiable public-news items were available. News classification is a keyword rule, not an investment signal.",
+                "No verifiable public-news items were available. Headline rules exclude unverified attribution from counts.",
             )
             return
         self._font("", 9)
@@ -1557,6 +1590,19 @@ class PDFReport:
         self.pdf.add_page()
         self._section_title("Method and Disclaimer")
         self._font("", 10)
+        prices = self.price_info.get("_price_source", "Yahoo Finance")
+        self._multi_cell(0, 6, f"Market price source: {prices}.")
+        if self.financial_snapshot.get("status") == "unavailable":
+            self._multi_cell(0, 6, "Official quarterly statements unavailable.")
+        if self.financial_snapshot.get("status") == "stale" or any(
+            item.get("status") == "stale" for item in self.revenue_data
+        ):
+            self._multi_cell(0, 6, "Includes stale official data.")
+        if any(
+            item.get("status") == "fallback"
+            for item in [*self.revenue_data, *self.eps_data]
+        ):
+            self._multi_cell(0, 6, "Includes fallback revenue or EPS data.")
         self._multi_cell(
             0,
             6,
@@ -1570,13 +1616,20 @@ class PDFReport:
         )
 
     def _data_source_summary(self):
-        sources = ["TWSE／TPEx OpenAPI（公司清單）", "Yahoo Finance（行情與財務）"]
+        prices = self.price_info.get("_price_source", "Yahoo Finance")
+        sources = ["TWSE／TPEx OpenAPI（公司清單）", f"{prices}（行情）"]
         record_sources = {
             record.get("source")
             for record in [*self.revenue_data, *self.eps_data]
             if record.get("source")
         }
         sources.extend(sorted(record_sources))
+        if self.financial_snapshot.get("status") == "unavailable":
+            sources.append("官方季報無法核對")
+        if self.financial_snapshot.get("status") == "stale" or any(
+            item.get("status") == "stale" for item in self.revenue_data
+        ):
+            sources.append("含官方舊快照")
         if (self.news_data or {}).get("items"):
             sources.append("Google／Bing RSS（新聞索引）")
         return "、".join(dict.fromkeys(sources))
@@ -1596,6 +1649,8 @@ class PDFReport:
 
     def _render_table(self, col_widths, items, font_size=9, row_height=7):
         for i, (lab, val) in enumerate(items):
+            if val in (None, "None", "nan", ""):
+                val = "Unavailable" if self.language == "en" else "資料不足"
             fill = i % 2 == 0
             self.pdf.set_fill_color(245, 250, 255) if fill else self.pdf.set_fill_color(
                 255, 255, 255
@@ -1634,6 +1689,19 @@ class PDFReport:
                     return f"{year}/{month}"
             return str(r.get("label") or "—")
         return "—"
+
+    def _annual_eps_line(self, year, records):
+        # Rounding and changing share counts make quarterly sums approximate.
+        snapshot = self.financial_snapshot
+        reported = (snapshot.get("official_cumulative_eps") or {}).get("value")
+        quarter = snapshot.get("quarter")
+        if snapshot.get("year") == year and quarter and reported is not None:
+            return f"{year} 年（官方累計至 Q{quarter}）：{reported:.2f} 元"
+        quarters = [record.get("quarter") for record in records]
+        if not quarters or set(quarters) != set(range(1, len(quarters) + 1)):
+            return f"{year} 年季度資料不完整，未加總"
+        total = sum(record["eps"] for record in records)
+        return f"{year} 年（單季加總至 Q{len(quarters)}）：約 {total:.2f} 元"
 
     def _latest_eps_date(self):
         if self.eps_data:
@@ -1706,7 +1774,8 @@ class PDFReport:
             ("報告產出日期", datetime.now().strftime("%Y年%m月%d日")),
         ]
         if info.get("current_price"):
-            fields.append(("最新收盤價", f"{info['current_price']:.2f} 元"))
+            fields.append(("參考價", f"{info['current_price']:.2f} 元"))
+        fields.extend(self._feed_notes())
         if info.get("prev_close"):
             fields.append(("前日收盤價", f"{info['prev_close']:.2f} 元"))
         if is_etf:
@@ -1716,7 +1785,7 @@ class PDFReport:
                 fields.append(("發行商", info["fund_family"]))
             if info.get("etf_category"):
                 fields.append(("類型", info["etf_category"]))
-            if info.get("expense_ratio"):
+            if info.get("expense_ratio") is not None:
                 fields.append(("費用率", f"{info['expense_ratio'] * 100:.3f}%"))
             if info.get("total_assets"):
                 fields.append(("管理資產 AUM", self._format_aum(info["total_assets"])))
@@ -1736,14 +1805,11 @@ class PDFReport:
                 else:
                     cap_str = f"{cap:.2f}"
                 fields.append(("市值", cap_str))
-            pe = pi.get("trailingPE") or info.get("trailingPE")
-            if pe:
-                fields.append(("本益比 (PE)", f"{pe:.2f}"))
-            fpe = pi.get("forwardPE") or info.get("forwardPE")
-            if fpe:
-                fields.append(("預估本益比", f"{fpe:.2f}"))
+            pe = pi.get("trailingPE", info.get("trailingPE"))
+            if pe and not info.get("is_etf"):
+                fields.append(("本益比試算 (PE)", f"{pe:.2f}"))
             pb = pi.get("priceToBook") or info.get("priceToBook")
-            if pb:
+            if pb and not info.get("is_etf"):
                 fields.append(("股價淨值比 (PB)", f"{pb:.2f}"))
             roe = pi.get("returnOnEquity") or info.get("returnOnEquity")
             if roe:
@@ -1788,39 +1854,24 @@ class PDFReport:
         growth = assessments.get("growth") or {}
         safety = assessments.get("safety") or {}
 
-        self._font("B", 13)
-        self.pdf.cell(0, 8, "成長性", new_x="LMARGIN", new_y="NEXT")
-        formal_growth = growth.get("rating")
-        experimental_growth = growth.get("experimental_rating")
-        growth_label = (
-            f"正式評級：{formal_growth}"
-            if formal_growth
-            else (
-                f"正式評級：未通過驗證（實驗分級 {experimental_growth}）"
-                if experimental_growth
-                else "正式評級：暫不提供"
-            )
-        )
-        self._font("", 10)
-        self._multi_cell(0, 6, growth_label)
-        if growth.get("prediction_pct") is not None:
-            interval = growth.get("prediction_interval_80") or {}
-            self._multi_cell(
-                0,
-                6,
-                "未來 12 個月營收實驗估計："
-                f"{growth['prediction_pct']:+.2f}%；"
-                f"80% 區間 {interval.get('low_pct', 0):+.2f}% ～ "
-                f"{interval.get('high_pct', 0):+.2f}%。",
-            )
-        self._multi_cell(
-            0,
-            6,
-            f"狀態：{growth.get('status', 'unavailable')}；"
-            f"信心：{growth.get('confidence', 'none')}。",
-        )
-        if growth.get("note"):
-            self._multi_cell(0, 6, f"限制：{growth['note']}")
+        if not self.stock_info.get("is_etf"):
+            self._font("B", 13)
+            self.pdf.cell(0, 8, "成長性", new_x="LMARGIN", new_y="NEXT")
+            self._font("", 10)
+            grade = growth.get("reference_rating") or growth.get("experimental_rating")
+            if grade:
+                self._multi_cell(0, 6, f"成長參考分級 {grade}，尚待完整歷史驗證。")
+            if growth.get("prediction_pct") is not None:
+                interval = growth.get("prediction_interval_80") or {}
+                self._multi_cell(0, 6, f"未來 12 個月營收年增率估計 {growth['prediction_pct']:+.2f}%。")
+                if all(interval.get(key) is not None for key in ("low_pct", "high_pct")):
+                    self._multi_cell(0, 6, f"殘差情境 P10 至 P90 為 {interval['low_pct']:+.2f}% ～ {interval['high_pct']:+.2f}%。")
+                if growth.get("within_training_range") is False:
+                    self._multi_cell(0, 6, "輸入偏離訓練平均超過四個標準差，估計可能失真。")
+            if "non_overlapping_labels" in growth.get("validation_failures", []):
+                self._multi_cell(0, 6, "舊版回測有驗證與測試期間重疊，仍待逐次公告資料重新驗證。")
+            if growth.get("note") and not grade:
+                self._multi_cell(0, 6, growth["note"])
 
         self.pdf.ln(4)
         self._font("B", 13)
@@ -1829,34 +1880,18 @@ class PDFReport:
         )
         self.pdf.cell(0, 8, safety_title, new_x="LMARGIN", new_y="NEXT")
         self._font("", 10)
-        formal_safety = safety.get("rating")
-        experimental_safety = safety.get("reference_rating") or safety.get(
-            "experimental_rating"
-        )
-        safety_label = (
-            f"正式評級：{formal_safety}（{safety.get('score', 0):.1f} / 100）"
-            if formal_safety
-            else (
-                f"正式評級：未通過驗證（實驗分級 {experimental_safety}；"
-                f"篩檢分數 {safety.get('score', 0):.1f} / 100）"
-                if experimental_safety
-                else "正式評級：資料不足或專用模型尚未完成"
-            )
-        )
-        if safety.get("reference_rating"):
-            safety_label = (
-                f"財務結構參考分級：{safety['reference_rating']}"
-                f"（{safety.get('score_label', 'Z-ref')} {safety.get('score', 'N/A')}；"
-                "研究／教育用途，非破產機率、信用評等或投資建議）"
-            )
-        self._multi_cell(0, 6, safety_label)
-        self._multi_cell(
-            0,
-            6,
-            f"狀態：{safety.get('status', 'unavailable')}；"
-            f"資料覆蓋率：{float(safety.get('coverage') or 0) * 100:.0f}%；"
-            f"信心：{safety.get('confidence', 'none')}。",
-        )
+        grade = safety.get("reference_rating") or safety.get("experimental_rating")
+        if grade:
+            self._multi_cell(0, 6, f"財務結構參考分級 {grade}，無法據此推算破產機率。")
+        if safety.get("score") is not None:
+            self._multi_cell(0, 6, f"{safety.get('score_label') or '結構篩檢'}  {safety['score']}")
+        if safety.get("statement_period"):
+            self._multi_cell(0, 6, f"財報期間 {safety['statement_period']}")
+        if (safety.get("formula") or safety.get("components")) and safety.get("coverage") is not None:
+            self._multi_cell(0, 6, f"資料覆蓋率 {safety['coverage']:.0%}")
+        sector_rows = self._sector_rows(safety)
+        if sector_rows:
+            self._render_table((86, 92), sector_rows, font_size=9)
         if safety.get("note"):
             self._multi_cell(0, 6, f"限制：{safety['note']}")
 
@@ -1997,8 +2032,8 @@ class PDFReport:
                     mom = f"{r['mom']:+.1f}%" if r.get("mom") is not None else "N/A"
                     yoy = f"{r['yoy']:+.1f}%" if r.get("yoy") is not None else "N/A"
                     yoy_val = ""
-                    if r.get("yoy") is not None:
-                        diff = r["revenue"] - (r.get("last_year_revenue") or 0)
+                    if r.get("last_year_revenue") is not None:
+                        diff = r["revenue"] - r["last_year_revenue"]
                         yoy_val = f"{diff / 1e5:+.1f}億" if abs(diff) > 1e3 else ""
                     self.pdf.cell(col_w[0], 7, label, border=1, align="C")
                     self.pdf.cell(col_w[1], 7, f"{rev_100m:.1f}", border=1, align="C")
@@ -2014,12 +2049,8 @@ class PDFReport:
             ]
             if latest_yoy_values:
                 avg_yoy = sum(latest_yoy_values) / len(latest_yoy_values)
-                recent_yoy = (
-                    latest_yoy_values[-3:]
-                    if len(latest_yoy_values) >= 3
-                    else latest_yoy_values
-                )
-                avg_recent_yoy = sum(recent_yoy) / len(recent_yoy)
+                growth = (self.valuation_analysis or {}).get("revenue_growth") or {}
+                avg_recent_yoy = growth.get("avg_recent_yoy_pct")
                 self._font("", 10)
                 trend_parts = []
                 if avg_yoy > 5:
@@ -2034,7 +2065,7 @@ class PDFReport:
                     trend_parts.append(
                         f"整體營收年增率平均約 {avg_yoy:.1f}%，營收大致持平。"
                     )
-                if abs(avg_recent_yoy - avg_yoy) > 10:
+                if avg_recent_yoy is not None and abs(avg_recent_yoy - avg_yoy) > 10:
                     if avg_recent_yoy > avg_yoy:
                         trend_parts.append(
                             f"近 3 期年增率上升至 {avg_recent_yoy:.1f}%，動能增強。"
@@ -2043,10 +2074,6 @@ class PDFReport:
                         trend_parts.append(
                             f"近 3 期年增率降至 {avg_recent_yoy:.1f}%，動能放緩。"
                         )
-                pi = self.price_info if isinstance(self.price_info, dict) else {}
-                rg = pi.get("revenueGrowth")
-                if rg:
-                    trend_parts.append(f"年度營收成長率約 {rg * 100:.1f}%。")
                 trend = " ".join(trend_parts)
                 self._multi_cell(0, 7, trend)
         else:
@@ -2080,7 +2107,10 @@ class PDFReport:
             eps_values = [r["eps"] for r in self.eps_data]
             for i, r in enumerate(self.eps_data):
                 diff = ""
-                if i > 0 and len(eps_values) > i:
+                if i > 0 and (
+                    (r["year"] - self.eps_data[i - 1]["year"]) * 4
+                    + r["quarter"] - self.eps_data[i - 1]["quarter"] == 1
+                ):
                     d = r["eps"] - eps_values[i - 1]
                     diff = f"{d:+.2f}"
                 self.pdf.cell(col_w[0], 7, r["label"], border=1, align="C")
@@ -2089,30 +2119,16 @@ class PDFReport:
                 self.pdf.ln()
             self.pdf.ln(4)
             if len(eps_values) >= 2:
-                recent_eps = eps_values[-4:] if len(eps_values) >= 4 else eps_values
-                if len(recent_eps) >= 2:
-                    trend_text = ""
-                    if all(
-                        recent_eps[i] <= recent_eps[i + 1]
-                        for i in range(len(recent_eps) - 1)
-                    ):
-                        trend_text = "近幾季 EPS 呈現上升趨勢，獲利能力持續改善。"
-                    elif all(
-                        recent_eps[i] >= recent_eps[i + 1]
-                        for i in range(len(recent_eps) - 1)
-                    ):
-                        trend_text = "近幾季 EPS 呈現下降趨勢，獲利能力有所下滑。"
-                    else:
-                        trend_text = "近幾季 EPS 呈現波動，獲利能力尚需觀察。"
-                    avg_eps = sum(recent_eps) / len(recent_eps)
-                    trend_text += (
-                        f" 近{len(recent_eps)}季平均 EPS 為 {avg_eps:.2f} 元。"
-                    )
+                recent = self.eps_data[-4:]
+                periods = [r["year"] * 4 + r["quarter"] for r in recent]
+                if all(b == a + 1 for a, b in zip(periods, periods[1:])):
+                    average = sum(r["eps"] for r in recent) / len(recent)
                     self._font("", 10)
-                    self._multi_cell(0, 7, trend_text)
+                    self._multi_cell(0, 7, f"近 {len(recent)} 季平均 EPS 為 {average:.2f} 元。")
                 annual_eps = {}
                 for record in self.eps_data:
-                    annual_eps.setdefault(record["year"], []).append(record)
+                    if record.get("year"):
+                        annual_eps.setdefault(record["year"], []).append(record)
                 if annual_eps:
                     self.pdf.ln(2)
                     self._font("B", 10)
@@ -2122,25 +2138,10 @@ class PDFReport:
                     self._font("", 9)
                     for year in sorted(annual_eps.keys(), reverse=True)[:5]:
                         records = annual_eps[year]
-                        total = sum(record["eps"] for record in records)
-                        quarters = sorted(
-                            {
-                                record.get("quarter")
-                                for record in records
-                                if record.get("quarter")
-                            }
-                        )
-                        label = (
-                            "完整年度"
-                            if quarters == [1, 2, 3, 4]
-                            else f"YTD 截至 Q{max(quarters)}"
-                            if quarters
-                            else "資料不完整"
-                        )
                         self.pdf.cell(
                             0,
                             6,
-                            f"  {year} 年（{label}）：{total:.2f} 元",
+                            self._annual_eps_line(year, records),
                             new_x="LMARGIN",
                             new_y="NEXT",
                         )
@@ -2166,49 +2167,24 @@ class PDFReport:
                 self.pdf.cell(0, 8, "ETF 評估指標", new_x="LMARGIN", new_y="NEXT")
                 self.pdf.ln(2)
 
-                # Overall ETF rating from backend
-                orating = va.get("overall_rating", {}) or {}
-                if orating.get("rating"):
-                    or_colors = {
-                        "A": (16, 125, 92),
-                        "B": (37, 99, 155),
-                        "C": (194, 126, 23),
-                        "D": (190, 55, 55),
-                        "N/A": (100, 116, 139),
-                    }
-                    ocolor = or_colors.get(orating.get("rating", "B"), (0, 0, 0))
-                    self._font("B", 16)
-                    self.pdf.set_text_color(*ocolor)
-                    self.pdf.cell(
-                        0,
-                        10,
-                        f"  綜合評級：{orating['rating']}（{orating['score']} 分）"
-                        if orating.get("score") is not None
-                        else "  綜合評級：資料不足，暫不提供字母評級",
-                        new_x="LMARGIN",
-                        new_y="NEXT",
-                    )
-                    self.pdf.set_text_color(0, 0, 0)
-                    self.pdf.ln(2)
-
                 info = self.stock_info
                 col_w = [55, 50]
                 items = []
                 if info.get("current_price"):
-                    items.append(("收盤價", f"{info['current_price']:.2f} 元"))
+                    items.append(("參考價", f"{info['current_price']:.2f} 元"))
                 if info.get("nav_price"):
                     items.append(("NAV 淨值", f"{info['nav_price']:.2f} 元"))
-                    price = info.get("current_price")
-                    if price:
-                        prem = round(
-                            (price - info["nav_price"]) / info["nav_price"] * 100, 2
-                        )
-                        sign = "+" if prem > 0 else ""
-                        color = (
-                            "溢價" if prem > 1 else ("折價" if prem < -1 else "平價")
-                        )
-                        items.append(("折溢價", f"{sign}{prem}% ({color})"))
-                if info.get("expense_ratio"):
+                    if info.get("nav_source"):
+                        items.append(("淨值來源", info["nav_source"]))
+                    if info.get("nav_date"):
+                        items.append(("淨值日期", info["nav_date"]))
+                    if info.get("nav_close") is not None:
+                        items.append(("淨值同日收盤價", f"{info['nav_close']:.2f} 元"))
+                    if info.get("nav_status") == "matched" and info.get("premium_pct") is not None:
+                        items.append(("同日折溢價", f"{info['premium_pct']:+.2f}%"))
+                    else:
+                        items.append(("折溢價", "無可核對的同日收盤價，未計分"))
+                if info.get("expense_ratio") is not None:
                     er = info["expense_ratio"]
                     er_color = (
                         "偏低" if er < 0.005 else ("合理" if er < 0.01 else "偏高")
@@ -2220,9 +2196,9 @@ class PDFReport:
                     )
                 if info.get("avg_volume"):
                     items.append(("日均成交量", f"{info['avg_volume']:,.0f} 股"))
-                dy = info.get("etf_yield") or info.get("dividendYield")
-                if dy:
-                    items.append(("殖利率", f"{dy * 100:.2f}%"))
+                dy = info.get("etf_yield")
+                if dy is not None:
+                    items.append(("Yahoo 參考殖利率", f"{dy * 100:.2f}%"))
                 self._render_table(col_w, items)
                 self.pdf.set_text_color(0, 0, 0)
                 return
@@ -2233,96 +2209,29 @@ class PDFReport:
             warnings = va.get("risk_warnings", [])
             text = va.get("analysis_text", "")
 
-            col_w_2 = [60, 50]
+            self._font("B", 11)
+            self.pdf.cell(0, 7, "歷史本益比情境", new_x="LMARGIN", new_y="NEXT")
             if fp:
-                self._font("B", 11)
-                self.pdf.cell(0, 7, "合理價區間", new_x="LMARGIN", new_y="NEXT")
-                self.pdf.ln(2)
-                self.pdf.set_fill_color(240, 245, 250)
                 items = [
-                    ("便宜價", f"{fp.get('cheap', 'N/A')} 元"),
-                    ("合理價", f"{fp.get('fair', 'N/A')} 元"),
-                    ("昂貴價", f"{fp.get('expensive', 'N/A')} 元"),
-                    ("安全買入價 (0.8x)", f"{fp.get('margin_safety_8', 'N/A')} 元"),
-                    ("目前股價", f"{fp.get('current_price', 'N/A')} 元"),
-                    ("目前本益比", f"{fp.get('current_pe', 'N/A')}"),
+                    (label, str(fp[key]))
+                    for label, key in (
+                        ("目前股價（元）", "current_price"), ("本益比試算", "current_pe"),
+                        ("最大單季占近四季 EPS（%）", "largest_quarter_pct"),
+                        ("近四季 EPS（元）", "ttm_eps"), ("有效交易日", "sample_size"),
+                        ("歷史本益比 P25", "pe_p25"), ("歷史本益比 P50", "pe_p50"),
+                        ("歷史本益比 P75", "pe_p75"), ("低分位 P25（元）", "cheap"),
+                        ("中位數 P50（元）", "fair"), ("高分位 P75（元）", "expensive"),
+                        ("兩年平均 EPS（元）", "two_year_eps"), ("兩年平均獲利 × P50（元）", "two_year_price"),
+                    ) if fp.get(key) is not None
                 ]
-                self._font("", 9)
-                for i, (lab, val) in enumerate(items):
-                    fill = i % 2 == 0
-                    if fill:
-                        self.pdf.set_fill_color(245, 250, 255)
-                    else:
-                        self.pdf.set_fill_color(255, 255, 255)
-                    self.pdf.cell(col_w_2[0], 7, f"  {lab}", border=1, fill=True)
-                    self.pdf.cell(col_w_2[1], 7, val, border=1, fill=True, align="C")
-                    self.pdf.ln()
-
-                self.pdf.ln(2)
-                self._font("", 8)
-                self.pdf.set_text_color(100, 100, 100)
-                self.pdf.cell(
-                    0,
-                    5,
-                    f"歷史 PE：P25={fp.get('pe_p25', '')}  P50={fp.get('pe_p50', '')}  "
-                    f"P75={fp.get('pe_p75', '')}  樣本={fp.get('sample_size', 0)} 日",
-                    new_x="LMARGIN",
-                    new_y="NEXT",
-                )
-                self.pdf.set_text_color(0, 0, 0)
-                self._font("B", 8)
-                self.pdf.set_text_color(180, 100, 50)
-                self.pdf.cell(
-                    0,
-                    6,
-                    "※ 價格區間為歷史 PE 情境，另含成長率啟發式調整；未經回測校準，不是預測目標價。",
-                    new_x="LMARGIN",
-                    new_y="NEXT",
-                )
-                self.pdf.set_text_color(0, 0, 0)
-
-            # — Overall Rating —
-            orating = va.get("overall_rating", {}) or {}
-            if orating.get("rating"):
-                self.pdf.ln(2)
-                or_colors = {
-                    "A": (16, 125, 92),
-                    "B": (37, 99, 155),
-                    "C": (194, 126, 23),
-                    "D": (190, 55, 55),
-                    "N/A": (100, 116, 139),
-                }
-                ocolor = or_colors.get(orating.get("rating", "B"), (0, 0, 0))
-                self._font("B", 16)
-                self.pdf.set_text_color(*ocolor)
-                self.pdf.cell(
-                    0,
-                    10,
-                    f"  綜合評級：{orating['rating']}（{orating['score']} 分）"
-                    if orating.get("score") is not None
-                    else "  綜合評級：資料不足，暫不提供字母評級",
-                    new_x="LMARGIN",
-                    new_y="NEXT",
-                )
-                self.pdf.set_text_color(0, 0, 0)
-                comps = orating.get("components", {}) or {}
-                if comps:
-                    self._font("", 8)
-                    self.pdf.set_text_color(100, 100, 100)
-                    parts = []
-                    for k in ["health_score", "quality", "safety", "graham"]:
-                        v = comps.get(k, {})
-                        if isinstance(v, dict):
-                            parts.append(f"{k}: {v.get('score', '?')}")
-                    if parts:
-                        self.pdf.cell(
-                            0,
-                            5,
-                            "  " + "  |  ".join(parts),
-                            new_x="LMARGIN",
-                            new_y="NEXT",
-                        )
-                    self.pdf.set_text_color(0, 0, 0)
+                if fp.get("ttm_source"):
+                    source = "連續四季加總" if fp["ttm_source"] == "quarterly_sum" else fp["ttm_source"]
+                    items.append(("近四季 EPS 來源", source))
+                if items:
+                    self._render_table((86, 92), items, font_size=9)
+            self._font("", 9)
+            self._multi_cell(0, 6, self._valuation_note(va))
+            self._earnings_sensitivity(fp)
 
             if peg:
                 self.pdf.ln(3)
@@ -2400,11 +2309,13 @@ class PDFReport:
 
             # — Quality Score —
             qs = va.get("quality_score", {}) or {}
-            has_qs = bool(qs)
+            has_qs = any(qs.get(key) is not None for key in (
+                "piotroski_f_score", "cash_conversion", "altman_z_score", "graham_number"
+            ))
             if has_qs:
                 self.pdf.ln(3)
                 self._font("B", 11)
-                self.pdf.cell(0, 7, "多因子品質評分", new_x="LMARGIN", new_y="NEXT")
+                self.pdf.cell(0, 7, "品質指標", new_x="LMARGIN", new_y="NEXT")
                 self._font("", 9)
                 pf = qs.get("piotroski_f_score")
                 if pf is not None:
@@ -2417,38 +2328,31 @@ class PDFReport:
                     self.pdf.cell(
                         0,
                         6,
-                        f"  Piotroski F-Score：{pf}/9  （完整九項資料）",
+                        f"  Piotroski 年報檢核 {pf}/9  （完整九項資料）",
                         new_x="LMARGIN",
                         new_y="NEXT",
                     )
                     self.pdf.set_text_color(0, 0, 0)
-                else:
-                    details = qs.get("piotroski_details", {})
-                    self.pdf.cell(
-                        0,
-                        6,
-                        f"  Piotroski F-Score：資料不足（可計算 {details.get('available_count', 0)}/9 項）",
-                        new_x="LMARGIN",
-                        new_y="NEXT",
-                    )
+                if qs.get("cash_conversion") is not None:
+                    self._multi_cell(0, 6, f"營業現金流 ÷ 淨利  {qs['cash_conversion']:.3f}")
                 az = qs.get("altman_z_score")
                 if az is not None:
                     az_color = (
                         (0, 128, 0)
-                        if az >= 2.99
+                        if az > 2.99
                         else ((200, 150, 0) if az >= 1.81 else (200, 0, 0))
                     )
                     self.pdf.set_text_color(*az_color)
                     self.pdf.cell(
                         0,
                         6,
-                        f"  Altman Z-Score：{az:.2f}  （原始上市製造業模型：>=2.99 安全 | 1.81~2.99 灰色）",
+                        f"  Altman Z-Score：{az:.2f}  （原始上市製造業模型：>2.99 較高 | 1.81~2.99 灰色）",
                         new_x="LMARGIN",
                         new_y="NEXT",
                     )
                     self.pdf.set_text_color(0, 0, 0)
                 gn = qs.get("graham_number")
-                if gn is not None:
+                if gn and gn > 0:
                     cp = fp.get("current_price") if fp else None
                     if cp:
                         ratio = cp / gn
@@ -2622,8 +2526,7 @@ class PDFReport:
             basis_year = dd.get("last_completed_year")
             lines.append(f"{basis_year or '最近完整年度'}殖利率：{ly:.2f}%")
         if ay is not None and ay > 0 and ly is not None:
-            direction = "高於" if ly > ay else "低於"
-            lines.append(f"近 3 年平均殖利率 {ay:.2f}%，目前 {direction} 平均。")
+            lines.append(f"近三年以各年年底收盤價計算的平均殖利率為 {ay:.2f}%。")
         if lines:
             self._multi_cell(0, 7, "  " + " ／ ".join(lines))
 
@@ -2801,7 +2704,7 @@ class PDFReport:
             ),
             (
                 "PEG",
-                "PE ÷ EPS 成長率。本工具僅將其作為啟發式參考；成長率期間、負成長與一次性盈餘會使結果失真。",
+                "目前本益比除以近四季 EPS 相對前四季的年增百分點。僅適用於正成長，一次性損益會影響結果。",
             ),
             (
                 "ROE (股東權益報酬率)",
@@ -2813,11 +2716,11 @@ class PDFReport:
             ),
             (
                 "安全邊際",
-                "(合理價 - 目前股價) / 合理價。預留的下跌緩衝空間，安全邊際越高風險越低。",
+                "（中位數情境價 - 目前股價）/ 中位數情境價。差距無法用來保證下檔風險。",
             ),
             (
                 "健康度評分",
-                "資料覆蓋至少 50% 才顯示。權重為成長 22%、估值 20%、獲利 18%、品質 15%、動能 12%、穩定 8%、現金流 5%；未經績效回測校準。",
+                "資料覆蓋至少 70% 才顯示。權重為成長 22%、估值 20%、獲利 18%、品質 15%、動能 12%、穩定 8%、現金流 5%。這些權重未經績效回測校準。",
             ),
         ]
         if is_etf:
@@ -2828,11 +2731,11 @@ class PDFReport:
                 ),
                 (
                     "折溢價",
-                    "市價與 NAV 之間的偏離幅度。溢價（市價 > NAV）代表買貴了，折價（市價 < NAV）代表買便宜了。溢價 > 1% 應謹慎。",
+                    "同日收盤價除以每單位淨值再減一。正值表示溢價，負值表示折價。跨市場時差與交易成本可能影響差距。",
                 ),
                 (
                     "費用率 (Expense Ratio)",
-                    "ETF 每年的管理費、保管費等總和佔基金淨值的比例。費用率越低，長期投資成本越少。一般被動型 ETF 費用率 < 0.5%。",
+                    "ETF 每年的管理費、保管費等總和佔基金淨值的比例。費用率越低，長期投資成本越少。請核對基金公開說明書的費用項目。",
                 ),
                 (
                     "AUM (資產管理規模)",

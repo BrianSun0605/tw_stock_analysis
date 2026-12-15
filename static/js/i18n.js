@@ -1,3 +1,4 @@
+import { preferences as localStorage } from "./dom.js";
 const STORAGE_KEY = "twstock.locale.v1";
 const SUPPORTED = new Set(["zh-TW", "en"]);
 
@@ -84,7 +85,7 @@ const en = {
   "歷史資料法": "Historical-data method",
   "公司相關": "Company-related",
   "產業備援": "Industry fallback",
-  "關鍵字分類": "Keyword classification",
+  "標題語境分類": "Headline context",
   "資料覆蓋門檻 70%": "70% data coverage threshold",
   "目前估計值": "Current estimate",
   "歷史 PE 分位法": "Historical P/E percentile method",
@@ -108,7 +109,8 @@ const en = {
   "公司相關": "Company-related",
   "產業備援": "Industry fallback",
   "關鍵字分類": "Keyword classification",
-  "分類為關鍵字規則，不是投資訊號。": "Classification uses keyword rules and is not an investment signal.",
+  "獲利波動": "Earnings variability",
+  "獲利集中或跨年差異大，歷史本益比情境不納入健康度。": "Concentrated or variable earnings. P/E valuation excluded from the health score.",
   "未取得可驗證的公司相關新聞。": "No verifiable company-related news was obtained.",
   "未使用產業新聞備援。": "Industry-news fallback was not used.",
   "未命名新聞": "Untitled news item",
@@ -217,9 +219,7 @@ const en = {
   "未來連續 12 個月": "Next rolling 12 months",
   "正成長可能性": "Probability of positive growth",
   "評估目標": "Assessment target",
-  "EPS 次要目標": "EPS secondary target",
   "篩檢分數": "Screening score",
-  "信心標示": "Confidence label",
   "財務與交易指標": "Financial and trading metrics",
   "財務欄位": "Financial field",
   "毛利率": "Gross margin",
@@ -422,7 +422,11 @@ export function initI18n() {
   document.getElementById("languageSelect")?.addEventListener("change", event => {
     const next = event.target.value;
     if (!SUPPORTED.has(next) || next === locale) return;
-    localStorage.setItem(STORAGE_KEY, next);
+    if (!localStorage.setItem(STORAGE_KEY, next)) {
+      event.target.value = locale;
+      window.alert(isEnglish() ? "Browser storage is disabled. Language was not changed." : "瀏覽器無法儲存設定，未切換語言。");
+      return;
+    }
     window.location.reload();
   });
   const observer = new MutationObserver(records => {

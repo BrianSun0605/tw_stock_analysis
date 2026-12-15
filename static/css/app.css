@@ -261,10 +261,20 @@ table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: no
 th { padding: 9px 10px; color: var(--slate-600); background: var(--slate-100); text-align: right; }
 th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
 td { padding: 10px; border-bottom: 1px solid var(--slate-100); text-align: right; }
-.chart-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.chart-panel { container-type: inline-size; }
+.chart-grid > :first-child, .chart-grid > :nth-child(2):last-child { grid-column: 1 / -1; }
+.chart-open { display: block; width: 100%; padding: 0; background: white; border: 0; cursor: zoom-in; }
+.chart-open:focus-visible { outline-offset: -3px; }
+.chart-dialog { width: min(96vw, 1500px); max-height: 94dvh; padding: 0; border: 0; border-radius: 12px; }
+.chart-dialog::backdrop { background: rgb(10 30 50 / .7); }
+.chart-dialog form { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; }
+.chart-dialog div { overflow: auto; max-height: calc(94dvh - 70px); }
+.chart-dialog img { display: block; width: 100%; min-width: 860px; max-width: none; }
+@container (max-width: 760px) { .chart-panel .chart-grid { grid-template-columns: minmax(0,1fr); } }
+.chart-grid { display: grid; align-items: start; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .chart-card { margin: 0; overflow: hidden; border: 1px solid var(--slate-200); border-radius: 8px; }
 .chart-card img { width: 100%; height: auto; display: block; background: white; }
-.chart-card figcaption { padding: 8px 10px; color: var(--slate-600); background: var(--slate-100); font-size: 11px; }
+.chart-card figcaption { display: flex; justify-content: space-between; padding: 8px 10px; color: var(--slate-600); background: var(--slate-100); font-size: 11px; }
 .company-details { margin-top: 16px; overflow: hidden; }
 .company-details summary { padding: 16px 20px; cursor: pointer; font-weight: 750; }
 .company-details > div { padding: 0 20px 20px; color: var(--slate-700); font-size: 13px; }

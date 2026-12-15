@@ -8,7 +8,7 @@ def test_template_has_no_inline_script_or_event_handlers():
     template = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
     assert "onclick=" not in template
     assert "<style" not in template
-    assert '<script type="module" src="/static/js/app.js?v=20"></script>' in template
+    assert '<script type="module" src="/static/js/app.js?v=22"></script>' in template
 
 
 def test_frontend_avoids_html_injection_sinks():
@@ -103,7 +103,8 @@ def test_learning_curriculum_has_local_bilingual_progress_tracks_and_quick_terms
     assert "localStorage" in learning
     assert "COURSE_TRACKS" in curriculum
     assert "TOPIC_LIBRARY.flatMap" in curriculum
-    assert "220 local questions" in curriculum
+    assert "PRACTICE_CASES" in curriculum
+    assert "實算練習" in learning
     assert "localized(value" in curriculum
     assert "chartAid" in learning
     assert "orderForReview" in learning

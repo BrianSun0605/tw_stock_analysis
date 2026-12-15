@@ -3,13 +3,22 @@ import math
 
 import yfinance as yf
 
+from stock.availability import yahoo_call
 from stock.data import _suffix, _yield_as_decimal
 from stock.yf_errors import YFINANCE_EXCEPTIONS
-from stock.normalizer import STOCK_DB
+from stock.normalizer import REGISTRY_LOCK, STOCK_DB
 from utils.cache import cache_get, cache_set
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _positive_pe(value):
+    try:
+        pe = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return round(pe, 2) if math.isfinite(pe) and pe > 0 else None
 
 
 def _fetch_peer(stock_id: str, stock: dict) -> dict:
@@ -24,13 +33,11 @@ def _fetch_peer(stock_id: str, stock: dict) -> dict:
     }
     try:
         ticker = yf.Ticker(stock_id + _suffix(stock.get("market")))
-        info = ticker.info or {}
+        info = yahoo_call(lambda: ticker.info) or {}
         price = info.get("currentPrice") or info.get("regularMarketPrice")
         result.update(
             {
-                "pe": round(float(info["trailingPE"]), 2)
-                if info.get("trailingPE") is not None
-                else None,
+                "pe": _positive_pe(info.get("trailingPE")),
                 "price": round(float(price), 2) if price is not None else None,
                 "market_cap": info.get("marketCap"),
             }
@@ -62,9 +69,7 @@ def _target_peer(stock_id: str, stock: dict, data: dict) -> dict:
     return {
         "stock_id": stock_id,
         "name": stock.get("name", stock_id),
-        "pe": round(float(data["trailingPE"]), 2)
-        if data.get("trailingPE") is not None
-        else None,
+        "pe": _positive_pe(data.get("trailingPE")),
         "price": round(float(price), 2) if price is not None else None,
         "dividend_yield": round(normalized_yield * 100, 2)
         if normalized_yield is not None
@@ -83,17 +88,27 @@ def get_peers_comparison(
     if not industry:
         return []
     cache_key = f"peers:{stock_id}:{industry}:{market}:{max_peers}"
-    cached = cache_get(cache_key, "peers", max_age_sec=3600)
-    if cached is not None:
-        return cached
-
-    target = STOCK_DB.get(stock_id)
+    with REGISTRY_LOCK:
+        target = STOCK_DB.get(stock_id)
+        entries = list(STOCK_DB.items())
     if not target:
         return []
+    cached = cache_get(cache_key, "peers", max_age_sec=3600)
+    if cached is not None:
+        if target_data is not None:
+            current = _target_peer(stock_id, target, target_data)
+            current["is_target"] = True
+            others = [
+                {**row, "pe": _positive_pe(row.get("pe"))}
+                for row in cached if row.get("stock_id") != stock_id
+            ]
+            return [current, *others]
+        return cached
+
     target_type = target.get("asset_type")
     candidates = [
         (candidate_id, info)
-        for candidate_id, info in STOCK_DB.items()
+        for candidate_id, info in entries
         if candidate_id != stock_id
         and info.get("industry") == industry
         and (not market or info.get("market") == market)

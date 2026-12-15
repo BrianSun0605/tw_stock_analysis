@@ -350,6 +350,11 @@ def test_peers_are_target_specific_include_target_and_rank_by_size(monkeypatch):
     assert first[0]["is_target"] is True
     assert [item["stock_id"] for item in second] == ["1102", "1101"]
     assert len(stored) == 2
+    refreshed = peers.get_peers_comparison(
+        "1101", "水泥", market="上市", max_peers=1, target_data={"currentPrice": 51}
+    )
+    assert [item["stock_id"] for item in refreshed] == ["1101", "1102"]
+    assert refreshed[0]["price"] == 51 and first[0]["price"] is None
 
 
 def test_calendar_labels_past_earnings_as_published(monkeypatch):

@@ -73,7 +73,7 @@ export const CURRICULUM_SOURCES = {
 
 // Each concept creates five independently answered questions: definition,
 // interpretation, scenario, evidence practice, and unsupported conclusion.
-// This produces 220 local questions across 44 concepts.
+// Each concept has five core questions, followed by numerical practice cases.
 const TOPICS = [
   // 1. Investment foundations
   ["foundations", 1, "saving_vs_investing", "儲蓄與投資", "Saving and investing", "投資是把資金投入可能產生報酬、也可能波動或虧損的資產。", "Investing puts money into assets that may earn a return and may also fluctuate or lose value.", "先分清短期要用的資金與可承受波動的長期資金。", "Separate money needed soon from long-term money that can tolerate fluctuation.", "你一年內要付學費，哪種作法較符合資金期限？", "You need tuition within one year. Which approach best fits that time horizon?", "優先保留可取得、波動較低的資金，而非假設股票短期一定上漲。", "Prioritize accessible, lower-volatility funds instead of assuming stocks will rise in the short term.", "投資必定有固定報酬", "Investing always has a fixed return", "investor_intro"],
@@ -168,6 +168,57 @@ export const QUESTIONS = TOPIC_LIBRARY.flatMap(topic => {
     question("", topic, "limit", Math.min(5, level + 2), b(`下列哪個結論不應只靠「${topic.title.zh}」得出？`, `Which conclusion should not be made from “${topic.title.en}” alone?`), [topic.unsupported, topic.interpretation, generic.evidence], 0, topic.interpretation, topic.unsupported),
   ];
 });
+
+// Stable IDs preserve existing progress when practice cases are added or reordered.
+const PRACTICE_CASES = [
+  ["eps", "ttm", 2, "四季 EPS 依序 0.80、1.29、3.39、1.32，合計多少元？", "Quarterly EPS was 0.80, 1.29, 3.39 and 1.32. What is the trailing sum?", ["5.48", "6.80", "13.56"], 1, "四季相加得 6.80，單季高點乘四會放大異常。", "The sum is 6.80. Multiplying the peak by four exaggerates the spike."],
+  ["eps", "cumulative", 3, "前三季累計 EPS 6 元，上半年 4.5 元。假設股數固定，第三季單季約多少？", "Nine-month EPS is 6 and first-half EPS is 4.5. With unchanged shares, what is Q3 EPS?", ["1.50", "6.00", "10.50"], 0, "6 減 4.5 得 1.5。股數改變或四捨五入時，應查單季財報。", "6 minus 4.5 gives 1.5. Check standalone figures when share counts or rounding differ."],
+  ["eps", "shares", 2, "普通股股東應占淨利 2 億元，加權平均 5 千萬股，基本 EPS 是幾元？", "Common earnings are 200 million on 50 million weighted average shares. What is basic EPS?", ["0.25", "2", "4"], 2, "淨利和股數都換成百萬，200 ÷ 50 = 4。", "In millions, divide 200 by 50 to get 4."],
+  ["eps", "dilution", 4, "淨利不變，加權平均股數從 80 增至 100，EPS 變動多少？", "Earnings stay flat while weighted shares rise from 80 to 100. How does EPS change?", ["-20%", "-25%", "+25%"], 0, "新 EPS 是舊值的 80 ÷ 100，減少 20%。", "New EPS is 80/100 of the old value, a 20% decline."],
+  ["pe", "trailing", 2, "股價 90 元，四季 EPS 合計 6 元，本益比為幾倍？", "At a price of 90 and trailing EPS of 6, what is the P/E?", ["6", "15", "540"], 1, "同一幣別的每股價格除以每股盈餘，90 ÷ 6 = 15。", "Use like currencies and divide 90 by 6 to get 15."],
+  ["pe", "falling", 3, "股價維持 100 元，EPS 從 5 降至 2，新的本益比為幾倍？", "Price holds at 100 as EPS drops from 5 to 2. What is the new P/E?", ["20", "40", "50"], 2, "100 ÷ 2 = 50。獲利下降就能使倍數上升。", "100/2 is 50. Lower earnings alone raise the multiple."],
+  ["fair_value", "median", 2, "近四季 EPS 6.80，歷史本益比中位數假設為 15 倍，不加成長溢價，情境價多少？", "Assume trailing EPS of 6.80 and a median multiple of 15. What is the scenario price with no premium?", ["102", "142.8", "75"], 0, "6.80 × 15 = 102。再乘 1.4 就多加一層假設。", "6.80 times 15 equals 102. A 1.4 multiplier adds another assumption."],
+  ["fair_value", "smoothed", 3, "兩組連續四季 EPS 為 3.21 和 6.80，兩年平均每年多少？", "Two consecutive four-quarter EPS totals are 3.21 and 6.80. What is their annual average?", ["10.01", "5.005", "1.25125"], 1, "先加總八季，再除以兩年。這能看出單年波動的影響。", "Sum eight quarters and divide by two years to gauge sensitivity to a single year."],
+  ["fair_value", "quantile", 3, "歷史本益比為 9、10、12、15、64 倍。中位數是幾倍？", "Historical P/Es were 9, 10, 12, 15 and 64. What is the median?", ["22", "15", "12"], 2, "排序後第三個數為 12。極端高值會拉高平均數。", "The third sorted observation is 12. The outlier pulls up the mean."],
+  ["fair_value", "sensitivity", 4, "同樣 EPS 4 元，情境倍數從 20 降到 15，試算價跌幅多少？", "With EPS fixed at 4, the multiple falls from 20 to 15. What is the percentage decline in scenario value?", ["5%", "25%", "33.33%"], 1, "80 降到 60，跌幅以原值 80 為分母。", "The fall from 80 to 60 is measured against the original 80."],
+  ["revenue_yoy", "base", 2, "本月營收 120 億，上月 100 億，去年同月 80 億，年增率多少？", "Revenue is 120 this month, 100 last month and 80 a year ago. What is YoY growth?", ["20%", "40%", "50%"], 2, "年增以去年同月為基準，120 ÷ 80 − 1 = 50%。", "YoY compares the same month last year. 120/80 minus one is 50%."],
+  ["revenue_mom", "decline", 2, "上月營收 150 億，本月 120 億，月增率多少？", "Revenue falls from 150 last month to 120 this month. What is MoM growth?", ["-20%", "-25%", "+20%"], 0, "變化量 −30 除以上月 150。", "Divide the change of −30 by the prior month’s 150."],
+  ["revenue_yoy", "weighted", 4, "去年兩月營收 10、90，今年同期 20、90。兩月合計年增率是多少？", "Two months totalled 10 and 90 last year versus 20 and 90 this year. What is combined YoY growth?", ["50%", "10%", "100%"], 1, "兩期總額從 100 增至 110。直接平均月年增率會高估。", "Totals rise from 100 to 110. Averaging the monthly rates overstates growth."],
+  ["margin", "gross", 2, "營收 500 萬，銷貨成本 350 萬，毛利率多少？", "Sales are 500 and cost of sales is 350. What is gross margin?", ["70%", "42.86%", "30%"], 2, "毛利 150 除以營收 500。", "Gross profit is 150. Divide by revenue of 500."],
+  ["margin", "points", 3, "營業利益率從 12% 升到 15%，增加幾個百分點？", "Operating margin rises from 12% to 15%. How many percentage points were gained?", ["3", "25", "27"], 0, "相減得 3 個百分點。相對增幅則為 25%。", "Subtract to get 3 points. Relative growth is 25%."],
+  ["balance_sheet", "ratio", 2, "流動資產 180，流動負債 120，流動比率幾倍？", "Current assets are 180 and current liabilities are 120. What is the current ratio?", ["0.67", "1.5", "60"], 1, "180 ÷ 120 = 1.5，仍需留意存貨變現性。", "180/120 gives 1.5. Inventory liquidity still matters."],
+  ["balance_sheet", "equity", 1, "總資產 900 萬、總負債 540 萬，權益是多少萬元？", "Total assets are 900 and liabilities 540 in the same units. What is equity?", ["540", "1440", "360"], 2, "資產減負債等於權益，900 − 540 = 360。", "Assets less liabilities equal equity, or 360."],
+  ["cash_flow", "conversion", 3, "同年度營業現金流 90、淨利 120，營業現金流占淨利多少？", "Annual operating cash flow is 90 and net income is 120. What share of income was converted to cash?", ["75%", "133%", "30%"], 0, "90 ÷ 120 = 75%。再查應收款與存貨的變化。", "90/120 is 75%. Receivables and inventory can help explain the gap."],
+  ["cash_flow", "free", 3, "採營業現金流減資本支出定義，前者 150 萬，後者支出 60 萬，自由現金流幾萬元？", "Define free cash flow as operating cash flow less capex. With inflow 150 and capex 60, what is FCF?", ["210", "90", "60"], 1, "150 − 60 = 90。金額已用支出正值表示。", "150 minus 60 is 90. Capex here is a positive outlay."],
+  ["dividend_yield", "annual", 2, "去年分四次各配現金 0.50 元，現價 50 元，按去年配息算殖利率多少？", "Four cash payments of 0.50 last year and a price of 50 imply what historical yield?", ["1%", "2%", "4%"], 2, "全年共配 2 元，除以 50 得 4%。下一期仍可能改變。", "Annual cash is 2, divided by 50 for 4%. Future payments can change."],
+  ["dividend_yield", "denominator", 3, "每股現金股利仍為 3 元，股價從 100 跌至 75 元，按現價算殖利率多少？", "Cash dividends stay at 3 while price drops from 100 to 75. What is yield at the new price?", ["4%", "3%", "25%"], 0, "3 ÷ 75 = 4%，上升來自股價下跌。", "3/75 is 4%. The increase comes from the lower price."],
+  ["nav", "unit", 2, "基金資產 520 萬、負債 20 萬，流通 25 萬單位，每單位淨值多少元？", "Fund assets are 5.2 million, liabilities 0.2 million and units 0.25 million. What is NAV per unit?", ["20.8", "20", "21.6"], 1, "淨資產 500 萬 ÷ 25 萬單位 = 20。", "Divide net assets of 5 million by 0.25 million units."],
+  ["premium_discount", "premium", 2, "同一時點 ETF 淨值 50，市價 51，折溢價率是多少？", "An ETF trades at 51 against simultaneous NAV of 50. What is the premium or discount?", ["-2%", "+1%", "+2%"], 2, "價差 1 除以淨值 50，正值表示溢價。", "Divide 1 by NAV of 50. A positive figure is a premium."],
+  ["premium_discount", "discount", 3, "同時點 ETF 市價 98、淨值 100，折溢價率多少？", "ETF price is 98 and simultaneous NAV is 100. What is the premium or discount?", ["-2%", "+2%", "-2.04%"], 0, "以淨值為分母，(98 − 100) ÷ 100。", "Use NAV as denominator, (98 − 100)/100."],
+  ["expense_ratio", "units", 2, "費用率欄位以小數儲存為 0.004，換成百分比是多少？", "A fee ratio is stored as 0.004 in decimal form. What is the percentage?", ["4%", "0.4%", "0.004%"], 1, "小數乘以 100 後加百分號。", "Multiply the decimal by 100 before adding the percent sign."],
+  ["expense_ratio", "cost", 3, "假設全年平均持有 20 萬元，年費用率 0.3%，概算費用幾元？", "An average balance of 200,000 faces a 0.3% annual expense ratio. What is the approximate cost?", ["60", "6000", "600"], 2, "200,000 × 0.003 = 600，費用通常已反映在淨值。", "200,000 times 0.003 gives 600. Fund expenses generally affect NAV."],
+  ["etf_liquidity", "spread", 3, "最佳買價 49.95、賣價 50.05，價差占中間價多少？", "Bid 49.95 and ask 50.05 imply what spread as a percent of midpoint?", ["0.2%", "0.1%", "2%"], 0, "價差 0.10 除以中間價 50，得到 0.2%。", "The spread of 0.10 divided by 50 is 0.2%."],
+  ["etf_concentration", "overlap", 4, "一半資產放甲基金、一半放乙基金，兩者持有同公司權重 40% 與 20%，合計曝險多少？", "Half the portfolio is in each of two funds with 40% and 20% in the same company. What is total exposure?", ["60%", "30%", "10%"], 1, "各按一半加權，0.5 × 40% + 0.5 × 20% = 30%。", "Weight both holdings by one half to obtain 30%."],
+  ["asset_allocation", "drift", 3, "股票 60 萬漲至 75 萬，債券維持 40 萬，股票新權重約多少？", "Stocks rise from 60 to 75 and bonds stay at 40. What is the new equity weight?", ["60%", "75%", "65.22%"], 2, "總資產變成 115 萬，股票占 75 ÷ 115。", "Assets now total 115. Divide 75 by 115."],
+  ["compounding", "two", 1, "本金 100 元，每年成長 10% 並再投入，兩年後多少元？", "Start with 100 and reinvest annual growth of 10%. What is the balance after two years?", ["121", "120", "110"], 0, "100 × 1.1 × 1.1 = 121，第二年本金已增加。", "Multiply by 1.1 twice. The second year starts at 110."],
+  ["compounding", "asymmetry", 2, "本金 100 元先漲 20% 再跌 20%，最後多少元？", "Start with 100, gain 20% and then lose 20%. How much remains?", ["100", "96", "104"], 1, "第二次的分母已改變，120 × 0.8 = 96。", "The base changes. Multiply 120 by 0.8 to get 96."],
+  ["risk_return", "recovery", 3, "價格從 100 跌至 80，回到 100 需要漲多少？", "A price falls from 100 to 80. What gain returns it to 100?", ["20%", "16%", "25%"], 2, "回升 20 要除以新起點 80。", "The recovery of 20 is measured against 80."],
+  ["position_size", "risk", 3, "部位占組合 15%，該部位下跌 20%，其餘不變，組合報酬率多少？", "A 15% position falls 20% while everything else is flat. What is portfolio return?", ["-3%", "-15%", "-20%"], 0, "權重乘以報酬率，0.15 × −20% = −3%。", "Multiply the position weight by its return to get −3%."],
+  ["transaction_cost", "roundtrip", 2, "一筆交易毛利 800 元，買賣手續費各 100 元，其他成本 90 元，淨利幾元？", "A gross gain of 800 incurs fees of 100 each way plus 90 other costs. What is net profit?", ["610", "510", "700"], 1, "兩邊手續費都要扣，800 − 200 − 90 = 510。", "Include both fees. 800 minus 200 minus 90 equals 510."],
+  ["overtrading", "turnover", 2, "每次完整買賣成本 120 元，額外交易 15 次，多付多少元？", "Each round trip costs 120. What do 15 extra round trips cost?", ["900", "3600", "1800"], 2, "120 已含雙邊成本，乘 15 即可。", "The 120 includes both legs. Multiply by 15 once."],
+  ["candlestick_ohlc", "range", 1, "某日開 52、高 56、低 49、收 55，當日高低價差幾元？", "Open 52, high 56, low 49, close 55. What is the daily high-low range?", ["7", "3", "4"], 0, "最高價減最低價，56 − 49 = 7。", "Subtract low from high to obtain 7."],
+  ["candlestick_wick", "upper", 2, "開 52、高 56、低 49、收 55，上影線長度幾元？", "Open 52, high 56, low 49, close 55. How long is the upper wick?", ["4", "1", "7"], 1, "最高價減開收中較高的 55。", "Subtract the higher of open and close from the high."],
+  ["volume", "ratio", 2, "今日成交 450 萬股，過去 20 日均量 150 萬股，今日是均量幾倍？", "Volume is 4.5 million versus a 20-day average of 1.5 million. What is the multiple?", ["1.5", "2", "3"], 2, "450 ÷ 150 = 3，單看成交量無法判斷漲跌。", "4.5/1.5 equals 3. Volume alone does not establish direction."],
+  ["trend", "moving", 2, "最近三個交易日收盤 98、100、105，三日簡單均線多少？", "The last three closes are 98, 100 and 105. What is the three-day simple moving average?", ["101", "100", "103"], 0, "三天等權重，303 ÷ 3 = 101。", "Equal weights give 303/3, or 101."],
+  ["line_chart", "drawdown", 3, "收盤價依序 100、120、90、108，期間最大高點到低點跌幅多少？", "Closes are 100, 120, 90 and 108. What is the largest peak-to-subsequent-trough decline?", ["10%", "25%", "30%"], 1, "高點 120 之後跌到 90，跌幅 30 ÷ 120 = 25%。", "The fall from 120 to 90 is 30/120, or 25%."],
+];
+
+for (const [topicId, id, level, zh, en, options, answer, whyZh, whyEn] of PRACTICE_CASES) {
+  const topic = TOPIC_LIBRARY.find(item => item.id === topicId);
+  const item = question("", topic, `practice-${id}`, level, b(zh, en),
+    options.map(value => b(value, value)), answer, b(whyZh, whyEn), topic.unsupported);
+  QUESTIONS.push({ ...item, practice: true, visual: null });
+}
 
 export const TERM_ALIASES = {
   fair_value: "fair_value", financial_health: "balance_sheet", revenue_yoy: "revenue_yoy", pe: "pe", eps: "eps", yield: "dividend_yield",

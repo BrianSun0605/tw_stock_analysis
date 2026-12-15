@@ -1,3 +1,4 @@
+import { preferences as localStorage } from "./dom.js";
 import { byId, node, replace } from "./dom.js";
 import { isEnglish } from "./i18n.js";
 
@@ -7,7 +8,7 @@ let mode = localStorage.getItem(STORAGE_KEY) === "advanced" ? "advanced" : "begi
 function has(value) { return value !== null && value !== undefined && value !== ""; }
 function pct(value) { return has(value) ? `${Number(value).toFixed(1)}%` : null; }
 function label(zh, en) { return isEnglish() ? en : zh; }
-function text(value) { return value || label("資料不足", "Insufficient data"); }
+function text(value) { return has(value) ? value : label("資料不足", "Insufficient data"); }
 
 function setMode(next) {
   mode = next === "advanced" ? "advanced" : "beginner";
@@ -64,9 +65,9 @@ function renderBeginnerGuide(data) {
   if (!caution.length) caution.push(label("資料看起來較完整，但任何單一指標都不能單獨代表買賣結論。", "Data appears more complete, but no single metric is a buy/sell conclusion."));
   const firstQuestion = etf
     ? label(`這是 ${asset}。市價 ${text(stock.current_price)}；NAV ${text(etfData.nav_price)}，折溢價 ${text(pct(etfData.premium_pct))}。`, `This is an ${asset}. Market price is ${text(stock.current_price)}; NAV is ${text(etfData.nav_price)} and premium/discount is ${text(pct(etfData.premium_pct))}.`)
-    : label(`這是 ${asset}。參考價 ${text(stock.current_price)}；歷史本益比 ${text(fair.current_pe)}。`, `This is an ${asset}. Reference price is ${text(stock.current_price)} and historical P/E is ${text(fair.current_pe)}.`);
+    : label(`這是 ${asset}。參考價 ${text(stock.current_price)}；本益比試算 ${text(fair.current_pe)}。`, `This is an ${asset}. Reference price is ${text(stock.current_price)} and historical P/E is ${text(fair.current_pe)}.`);
   const secondQuestion = etf
-    ? label(`基金結構：費用率 ${text(pct(etfData.expense_ratio))}；追蹤 ${text(etfData.tracking_index)}。`, `Fund structure: expense ratio ${text(pct(etfData.expense_ratio))}; tracks ${text(etfData.tracking_index)}.`)
+    ? label(`基金結構：費用率 ${text(pct(has(etfData.expense_ratio) ? etfData.expense_ratio * 100 : null))}；追蹤 ${text(etfData.tracking_index)}。`, `Fund structure: expense ratio ${text(pct(has(etfData.expense_ratio) ? etfData.expense_ratio * 100 : null))}; tracks ${text(etfData.tracking_index)}.`)
     : label(`營運資料：近月營收 YoY ${text(pct(revenue.latest_yoy))}；最新季 EPS ${text(eps.eps)}。`, `Operating data: latest revenue YoY ${text(pct(revenue.latest_yoy))}; latest-quarter EPS ${text(eps.eps)}.`);
   replace("beginnerGuide", [
     node("div", { className: "beginner-heading" }, [node("div", {}, [node("p", { className: "eyebrow", text: "START HERE" }), node("h3", { id: "beginnerGuideTitle", text: label("30 秒看懂這份分析", "Understand this analysis in 30 seconds") })]), node("span", { className: "method-tag", text: label("教育用途，非投資建議", "Education only, not investment advice") })]),

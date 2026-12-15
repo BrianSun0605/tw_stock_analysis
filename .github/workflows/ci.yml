@@ -34,3 +34,4 @@ jobs:
       - run: node --check static/js/learning-curriculum.js
       - run: node --check static/js/render.js
       - run: node --check static/service-worker.js
+      - run: node tests/browser_contracts.mjs

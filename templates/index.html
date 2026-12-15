@@ -7,7 +7,7 @@
   {% if local_shutdown_enabled %}<meta name="shutdown-token" content="{{ shutdown_token }}">{% endif %}
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/picture/icon/app-icon.svg">
-  <link rel="stylesheet" href="/static/css/app.css?v=20">
+  <link rel="stylesheet" href="/static/css/app.css?v=22">
   <title>台股研究室｜投資分析工具</title>
 </head>
 <body>
@@ -140,7 +140,7 @@
           <button id="generatePdf" class="button primary" type="button" hidden>產生並下載 PDF</button>
           <a id="downloadPdf" class="button primary" href="#" hidden>下載 PDF 報告</a>
           <button id="exportCsv" class="button secondary" type="button" disabled>匯出摘要 CSV</button>
-          <button id="openLearning" class="button secondary" type="button">投資小教室 <span id="learningProgressLabel">0 / 220</span></button>
+          <button id="openLearning" class="button secondary" type="button">投資小教室 <span id="learningProgressLabel">0 / 260</span></button>
         </div>
       </header>
 
@@ -169,7 +169,7 @@
             <div class="model-card-heading"><h4>未來成長性</h4><span id="growthModelStatus">尚未驗證</span></div>
             <div id="growthModelDetails" class="metric-grid"></div>
             <p id="growthModelNote" class="panel-note"></p>
-            <details class="formula-disclosure">
+            <details id="growthDisclosure" class="formula-disclosure">
               <summary>查看指標計算公式</summary>
               <div id="growthFormulaDetails" class="formula-body"></div>
             </details>
@@ -178,7 +178,7 @@
             <div class="model-card-heading"><h4 id="safetyModelTitle">公司財務安全</h4><span id="safetyModelStatus">資料不足</span></div>
             <div id="safetyModelDetails" class="metric-grid"></div>
             <p id="safetyModelNote" class="panel-note"></p>
-            <details class="formula-disclosure">
+            <details id="safetyDisclosure" class="formula-disclosure">
               <summary>查看指標計算公式</summary>
               <div id="safetyFormulaDetails" class="formula-body"></div>
             </details>
@@ -191,7 +191,7 @@
           <div class="kpi-group-heading"><p id="kpiValuationEyebrow">PRICE & VALUE</p><h3 id="kpiValuationTitle">價格與估值</h3><small id="kpiValuationNote">市場價格是否已反映公司獲利</small></div>
           <div class="kpi-grid">
             <article id="kpiPeCard"><span id="kpiPeLabel">歷史本益比</span><strong id="kpiPe">資料不足</strong><small id="kpiPeBasis">目前估計值</small><button class="learn-term" type="button" data-learning-term="pe">看懂指標</button></article>
-            <article id="kpiFairCard"><span id="kpiFairLabel">合理價</span><strong id="kpiFair">資料不足</strong><small id="kpiFairBasis">歷史 PE 分位法</small><button class="learn-term" type="button" data-learning-term="fair_value">看懂指標</button></article>
+            <article id="kpiFairCard"><span id="kpiFairLabel">中位數情境</span><strong id="kpiFair">資料不足</strong><small id="kpiFairBasis">歷史 PE 分位法</small><button class="learn-term" type="button" data-learning-term="fair_value">看懂指標</button></article>
           </div>
         </div>
         <div class="kpi-group kpi-group--fundamentals">
@@ -215,7 +215,7 @@
           <section id="valuationPanel" class="panel" aria-labelledby="valuationTitle">
             <div class="panel-heading"><div><p id="valuationEyebrow" class="eyebrow">VALUATION</p><h3 id="valuationTitle">估值檢視</h3></div><span id="valuationMethod" class="method-tag">歷史資料法</span></div>
             <div id="fairMetrics" class="metric-grid"></div>
-            <p class="panel-note">估值區間依可取得之歷史本益比分位與 TTM EPS 推算，不代表未來目標價。</p>
+            <p id="valuationNote" class="panel-note">估值區間依可取得之歷史本益比分位與 TTM EPS 推算，不代表未來目標價。</p>
           </section>
 
           <section id="healthPanel" class="panel" aria-labelledby="healthTitle">
@@ -228,7 +228,7 @@
             <div id="financialMetrics" class="metric-grid dense"></div>
           </section>
 
-          <section class="panel" aria-labelledby="chartTitle">
+          <section class="panel chart-panel" aria-labelledby="chartTitle">
             <div class="panel-heading"><div><p class="eyebrow">CHARTS</p><h3 id="chartTitle">趨勢圖表</h3></div></div>
             <div id="chartGrid" class="chart-grid"></div>
           </section>
@@ -257,7 +257,7 @@
           </section>
 
           <details id="newsDetails" class="panel collapsible-panel" aria-labelledby="newsTitle">
-            <summary><span><span class="eyebrow">PUBLIC NEWS</span><strong id="newsTitle">近期公開新聞</strong></span><span class="method-tag">關鍵字分類</span></summary>
+            <summary><span><span class="eyebrow">PUBLIC NEWS</span><strong id="newsTitle">近期公開新聞</strong></span><span class="method-tag">標題語境分類</span></summary>
             <div class="collapsible-panel-body">
               <div id="newsStatus" class="news-status"></div>
               <section class="news-group" aria-labelledby="companyNewsTitle">
@@ -285,6 +285,10 @@
     </section>
   </main>
 
+  <dialog id="chartDialog" class="chart-dialog" aria-labelledby="chartCaption">
+    <form method="dialog"><strong id="chartCaption"></strong><button type="submit" class="icon-button" aria-label="關閉 / Close" autofocus>×</button></form>
+    <div><img id="chartImage" alt=""></div>
+  </dialog>
   <footer>
     <p>本工具供研究與教學用途，不構成投資建議。第三方資料可能延遲、缺漏或受使用條款限制；交易前請核對 TWSE、TPEx 與公開資訊觀測站。</p>
   </footer>
@@ -293,6 +297,6 @@
     <div class="learning-dialog-header"><div><p class="eyebrow">INVESTMENT LEARNING</p><h2 id="learningDialogTitle">投資小教室</h2></div><button id="closeLearning" class="icon-button" type="button" aria-label="關閉投資小教室">×</button></div>
     <div id="learningDialogContent"></div>
   </dialog>
-  <script type="module" src="/static/js/app.js?v=20"></script>
+  <script type="module" src="/static/js/app.js?v=22"></script>
 </body>
 </html>

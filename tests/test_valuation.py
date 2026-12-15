@@ -101,7 +101,7 @@ def test_overall_rating_does_not_fill_missing_models_with_neutral_scores():
     assert rating["coverage"] < 0.5
 
 
-def test_health_score_is_unavailable_when_only_53_percent_is_covered():
+def test_health_score_is_unavailable_when_cash_balance_is_not_cash_flow():
     analyzer = _analyzer(
         price_info={
             "currentPrice": 100,
@@ -111,7 +111,9 @@ def test_health_score_is_unavailable_when_only_53_percent_is_covered():
         }
     )
     health = analyzer.calculate_health_score()
-    assert health["coverage"] == 0.53
+    assert health["coverage"] == 0.48
+    analyzer.price_info["operatingCashflow"] = 0
+    assert analyzer.calculate_health_score()["coverage"] == 0.53
     assert health["total_score"] is None
     assert health["level"] == "資料不足"
 
@@ -132,3 +134,29 @@ def test_etf_analysis_text_never_formats_none_as_score():
     text = analyzer._generate_etf_analysis_text()
     assert "None 分" not in text
     assert "資料不足" in text
+
+
+def test_annual_z_excludes_official_partial_year_revenue():
+    fields = {
+        "totalAssets": 100,
+        "currentAssets": 60,
+        "currentLiabilities": 40,
+        "totalLiabilities": 60,
+        "retainedEarnings": 10,
+        "marketCap": 120,
+        "ebit": 5,
+        "totalRevenue": 80,
+        "_field_provenance": {
+            "totalRevenue": {"observed_at": "2026-Q3"},
+            "ebit": {"observed_at": "2025-12-31"},
+        },
+    }
+    assert _analyzer(price_info=fields)._calc_altman_z_score() is None
+
+
+def test_zero_trailing_eps_is_not_replaced_with_an_old_positive_window():
+    quarters = [_eps(2024, quarter) for quarter in range(1, 5)]
+    analyzer = _analyzer(quarters, price_info={"currentPrice": 10, "trailingEps": 0})
+    assert analyzer.get_fair_price_range() is None
+    quarters.append(_eps(2025, 3))
+    assert _analyzer(quarters).get_fair_price_range() is None

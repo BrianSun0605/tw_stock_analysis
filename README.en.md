@@ -7,10 +7,10 @@ It is not a trading system and does not guarantee that a stock will rise. Growth
 ## What It Can Do Now
 
 - Search the project-bundled snapshot of 2,773 official securities, covering listed, OTC, and Emerging Stock Market securities, including stocks, TDRs, ETFs, ETNs, preferred shares, and REITs; warrants and bonds are excluded.
-- Read TWSE, TPEx, and Market Observation Post System data first. Monthly revenue uses the latest OpenAPI period together with the official MOPS historical archive to complete trends. If a cloud host is temporarily rejected by an official endpoint, structured FinMind monthly-revenue/quarterly-EPS data is used only as a labelled fallback; the interface marks source, date, `fallback`, and stale status.
+- Prefer TWSE, TPEx, and MOPS statements and monthly revenue. Historical revenue uses the MOPS archive. FinMind can supply missing monthly revenue and quarterly EPS or daily prices when Yahoo history is unavailable. Check source, period, fallback and stale labels.
 - Show confirmed data separately from model estimates.
 - Display valuation ranges, financial health, Piotroski/Altman applicability, dividends, peers, calendars, and news indexes.
-- Provide an offline, bilingual Investment Learning Lab: seven learning tracks, 44 concepts, and 220 local questions covering foundations; candlesticks and price charts; financials and valuation; ETFs; industry research; news literacy; and strategy/risk. Learners can use track, level, missed-question, and starred-key-question views.
+- Provide an offline, bilingual Investment Learning Lab: seven learning tracks, 44 concepts, and 260 local questions including 40 calculation exercises covering foundations; candlesticks and price charts; financials and valuation; ETFs; industry research; news literacy; and strategy/risk. Learners can use track, level, missed-question, and starred-key-question views.
 - Keep quick plain-language lessons beside indicators. Learning progress, missed questions, and starred key questions are stored only locally; users can clear answer records without removing starred questions.
 - Support Traditional Chinese/English UI switching. In English mode, system UI, the interactive question bank, CSV fields, and PDF analysis narratives render in English. Company names, news, and other source-provided text remain in their original source language.
 - Show web results when analysis finishes; generate a PDF only when the user presses the button.
@@ -20,9 +20,9 @@ It is not a trading system and does not guarantee that a stock will rise. Growth
 
 ### Growth Rating
 
-The goal is to estimate a company's revenue growth over the next rolling 12 months, not to predict its share price. The model shows a growth reference tier, growth percentage, an 80% estimated interval, and the likelihood of positive growth.
+The goal is to estimate a company's revenue growth over the next rolling 12 months, not to predict its share price. The model shows a growth reference tier, growth percentage, a historical P10–P90 residual interval, and the share of positive scenarios.
 
-`growth_revenue_v2` uses 24 months of official revenue with ridge regression, shrinkage, and median-residual calibration. Its broad-market holdout contains 1,696 issuers and 6,619 samples, with MAE 0.1703—about a 4.8% improvement over the zero-growth baseline. Formal A–F remains blank because the model has not reached the pre-specified 5% MAE-improvement gate and the archive is not proven announcement-date point-in-time data. The growth reference tier is for research and education only; it is not a formal rating, price target, or return forecast. The secondary EPS target has not completed historical validation, so it produces no forecast numbers.
+`growth_revenue_v2` uses 24 months of official revenue with ridge regression, shrinkage, and median-residual calibration. The original backtest contains 1,696 issuers and 6,619 samples, with MAE 0.1703—about a 4.8% improvement over the zero-growth baseline. The original validation and test windows overlap. The revised candidate pipeline separates the windows and awaits a full-market rerun. Formal A–F remains blank because the model has not reached the pre-specified 5% MAE-improvement gate and the archive is not proven announcement-date point-in-time data. The growth reference tier is for research and education only; it is not a formal rating, price target, or return forecast. Only historical EPS is displayed.
 
 ### Financial Safety Rating
 
@@ -30,13 +30,14 @@ Ordinary companies use `financial_structure_reference_v3`: it calculates a trans
 
 Taiwan historical financial-distress labels, announcement-date-reproducible statements, and chronological out-of-sample validation are unfinished. Formal A–F therefore remains blank, and the financial-structure reference tier must not be treated as a formal Taiwan financial-safety grade.
 
-- Financial holding companies, banks, and insurers: the ordinary-company formula is not applied; the interface shows “specialized model pending.”
-- ETFs: company revenue/EPS models are not applied. Instead, an experimental screen for ETF structural safety uses NAV, premium/discount, expense ratio, AUM, trading volume, distributions, and tracking index.
+- Banks, financial holding companies, insurers and securities firms use same-period consolidated financial diagnostics. These checks cannot establish regulatory capital adequacy.
+- ETF structural checks cover cost, AUM, trading volume, index disclosure and the premium calculated from a matching close and dated NAV. Missing or unaligned dates exclude the premium from scoring.
 - ETNs, REITs, and preferred shares: included in the official search master, but specialized analysis models are not complete. Ordinary-share formulas are not applied, and no rating or PDF is produced.
 - Growth and safety always remain separate; `combined_rating` is permanently blank.
 
 Locations of models and limitations:
 
+- [Risk controls and validation results in Chinese](docs/RISK_CONTROLS.md)
 - `models/growth_model.py`
 - `models/safety_model.py`
 - `research/model_cards/`
@@ -82,8 +83,8 @@ For the first GitHub upload, creating the free Render Blueprint, naming, testing
 | Data | Preferred source | Fallback or limitation |
 |---|---|---|
 | Security list | TWSE OpenAPI, TPEx OpenAPI, and the official TWSE ETN product list | A versioned official snapshot is used; a failed update does not overwrite the last valid version |
-| Monthly revenue and financial statements | TWSE/TPEx OpenAPI and Market Observation Post System | If official endpoints are temporarily unavailable, FinMind structured monthly revenue and quarterly EPS can be used as a fallback. Each value retains its `fallback` status, source, and reminder to check official disclosures. |
-| Market prices, some financial data, and ETF data | Yahoo Finance / yfinance | Yahoo is a fallback; its upstream data is oriented toward personal research, so terms must be reconfirmed before commercialization |
+| Monthly revenue and financial statements | TWSE, TPEx and MOPS | Official cumulative EPS is kept separate from quarterly EPS. Yahoo supplies quarterly records and FinMind can fill gaps in EPS and monthly revenue. |
+| Market prices, some financial data, and ETF data | Yahoo Finance / yfinance | FinMind is a backup for daily history. Review third-party terms before commercialization. |
 | News | Google/Bing RSS indexes | Only titles, summaries, sources, and links are organized; full text is not stored |
 
 Update the securities snapshot:

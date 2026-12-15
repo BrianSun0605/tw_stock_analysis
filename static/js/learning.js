@@ -1,3 +1,4 @@
+import { preferences as localStorage } from "./dom.js";
 import { byId, node, replace } from "./dom.js";
 import { isEnglish } from "./i18n.js";
 import {
@@ -95,6 +96,7 @@ export function refreshLearningProgress() {
   if (!label) return;
   const state = readState();
   label.textContent = `${state.completed.size} / ${QUESTIONS.length}`;
+  if (localStorage.temporary) label.textContent += L("（限此頁面）", " (this page only)");
 }
 
 function button(label, className = "button secondary", attributes = {}) {
@@ -230,6 +232,14 @@ function courseHome() {
     "button primary",
   );
   start.addEventListener("click", () => startCourse());
+  const cases = QUESTIONS.filter(question => question.practice);
+  const remaining = cases.filter(question => !state.completed.has(question.id));
+  const title = L("實算練習", "Practice calculations");
+  const practice = button(`${title} (${cases.length - remaining.length}/${cases.length})`, "button secondary");
+  practice.addEventListener("click", () => {
+    const queue = remaining.length ? remaining : orderForReview(cases, state);
+    startQueue(queue.slice(0, SESSION_LIMIT), title);
+  });
   const review = button(
     reviewQuestions.length ? L(`複習錯題 (${reviewQuestions.length})`, `Review missed (${reviewQuestions.length})`) : L("目前沒有待複習錯題", "No missed questions to review"),
     "button secondary",
@@ -261,7 +271,7 @@ function courseHome() {
     node("p", { className: "learning-disclaimer", text: L("課程內容儲存在本機。每題都附有可追溯的公開教育來源；資料連結僅供查閱，不會在學習時連線抓取或傳送你的學習資料。", "Course content is stored locally. Every question cites a reviewable public educational source; links are optional and the app neither fetches them during study nor sends your learning data." ) }),
     overview,
     progressLine(stats, L(`總進度：${stats.completed} / ${stats.total}`, `Overall progress: ${stats.completed} / ${stats.total}`)),
-    node("div", { className: "lesson-actions course-actions" }, [start, review, favorites, clear]),
+    node("div", { className: "lesson-actions course-actions" }, [start, practice, review, favorites, clear]),
     node("h3", { className: "track-heading", text: L("選擇學習主題", "Choose a learning track") }),
     tracks,
     sourcePanel(Object.keys(CURRICULUM_SOURCES)),

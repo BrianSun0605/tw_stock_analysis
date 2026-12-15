@@ -60,7 +60,6 @@ def _unavailable(status: str, note: str, model: str = MODEL_VERSION) -> Dict[str
         "score": None,
         "score_label": "Altman Z-Score",
         "status": status,
-        "confidence": "none",
         "coverage": 0.0,
         "target": "公司財務結構參考篩檢（不是未來 12 個月破產機率）",
         "model_version": model,
@@ -75,7 +74,9 @@ def _frame_value(frame: Any, labels: Iterable[str]) -> Tuple[Optional[float], st
     """Read the newest annual statement value without silently mixing periods."""
     if frame is None or getattr(frame, "empty", True) or not len(frame.columns):
         return None, ""
-    column = frame.columns[0]
+    if frame.columns.has_duplicates:
+        return None, ""
+    column = max(frame.columns, key=str)
     for label in labels:
         if label not in frame.index:
             continue
@@ -130,9 +131,7 @@ def _annual_statement_inputs(
         for key, value in periods.items()
         if key != "market_value_equity" and value
     }
-    aligned = (
-        bool(statement_periods) and len({value[:4] for value in statement_periods}) == 1
-    )
+    aligned = len(statement_periods) == 1
     return values, periods, aligned
 
 
@@ -262,6 +261,73 @@ def _financial_structure_formula(
     }
 
 
+FINANCIAL_FORMS = {"basi": "銀行", "fh": "金控", "ins": "保險", "bd": "證券"}
+
+
+def assess_financial_structure(snapshot):
+    """Accounting diagnostics only. No regulatory capital or solvency inference."""
+    kind = snapshot.get("report_type")
+    period = snapshot.get("observed_at")
+    result = _unavailable(
+        "financial_inputs_missing",
+        "金融業需同季合併資產、負債及總權益，且須符合資產負債表等式。",
+        model="financial_sector_v1",
+    )
+    result.update({
+        "target": "金融業資本結構與本期損益",
+        "statement_period": period, "report_type": kind, "score_label": None,
+    })
+    if kind not in FINANCIAL_FORMS or not period or snapshot.get("status") != "official":
+        return result
+
+    def amount(key):
+        meta = (snapshot.get("field_values") or {}).get(key) or {}
+        if meta and (meta.get("observed_at") != period or meta.get("status") != "official"):
+            return None
+        return _number(snapshot.get("fields", {}).get(key))
+
+    assets = amount("totalAssets")
+    equity = amount("totalEquity")
+    liabilities = amount("totalLiabilities")
+    if (
+        not assets or assets <= 0 or equity is None or liabilities is None
+        or liabilities < 0 or abs(assets - equity - liabilities) > max(2000, assets * 1e-5)
+    ):
+        return result
+    net = amount("consolidatedNetIncome")
+    comprehensive = amount("comprehensiveIncome")
+    peers = snapshot.get("financial_peers") or {}
+    count = int(peers.get("count") or 0)
+    peer_median = _number(peers.get("median_equity_ratio")) if count >= 5 else None
+    ratios = {"equity_assets": equity / assets}
+    if net is not None:
+        ratios["income_assets_ytd"] = net / assets
+    if comprehensive is not None:
+        ratios["comprehensive_assets_ytd"] = comprehensive / assets
+    if kind == "basi":
+        loans, deposits = amount("netLoans"), amount("deposits")
+        if loans is not None and loans >= 0 and deposits and deposits > 0:
+            ratios["loans_deposits"] = loans / deposits
+
+    flags = []
+    if equity <= 0:
+        flags.append("nonpositive_equity")
+    elif peer_median is not None and equity / assets < peer_median:
+        flags.append("below_median_equity")
+    if net is not None and net < 0:
+        flags.append("net_loss")
+    if comprehensive is not None and comprehensive < 0:
+        flags.append("comprehensive_loss")
+    result.update({
+        "status": "financial_structure",
+        "components": {key: {"value": value} for key, value in ratios.items()},
+        "coverage": len(ratios) / (4 if kind == "basi" else 3),
+        "flags": flags, "peer_count": count, "peer_median": peer_median,
+        "note": "同市場、同業別及同季比較。累計損益未年化，分母採期末資產。未納入監理資本及資產品質，無法推論法定資本適足性。",
+    })
+    return result
+
+
 def assess_company_safety(
     stock_info: Mapping[str, Any],
     price_info: Mapping[str, Any],
@@ -287,11 +353,8 @@ def assess_company_safety(
             "specialized_product_model_pending",
             "ETN、REIT 與特別股不使用普通股公司的 Altman 公式；專用模型尚未完成。",
         )
-    if _is_financial(stock_info):
-        return _unavailable(
-            "specialized_model_pending",
-            "金融、銀行、保險與證券公司的資產負債表結構不同，不使用一般公司 Altman 公式。",
-        )
+    if _is_financial(stock_info) or (financial_snapshot or {}).get("report_type") in FINANCIAL_FORMS:
+        return assess_financial_structure(financial_snapshot or {})
 
     if financial_snapshot:
         values, periods, aligned, annualization_factor = _official_quarterly_inputs(
@@ -336,10 +399,11 @@ def assess_company_safety(
             if liabilities is not None
             and liabilities > 0
             and values["market_value_equity"] is not None
+            and values["market_value_equity"] > 0
             else None
         ),
         "sales_to_assets": (
-            values["sales"] / assets
+            (values["sales"] * annualization_factor) / assets
             if assets is not None and assets > 0 and values["sales"] is not None
             else None
         ),
@@ -356,7 +420,9 @@ def assess_company_safety(
             "保留盈餘除以總資產。",
         ),
         "ebit_to_assets": _component(
-            ratios["ebit_to_assets"], 3.3, "EBIT 除以總資產。"
+            ratios["ebit_to_assets"],
+            3.3,
+            "年化營業利益除以總資產。" if financial_snapshot else "EBIT 除以總資產。",
         ),
         "market_value_equity_to_total_liabilities": _component(
             ratios["market_value_equity_to_total_liabilities"],
@@ -364,7 +430,9 @@ def assess_company_safety(
             "市值除以總負債。",
         ),
         "sales_to_assets": _component(
-            ratios["sales_to_assets"], 1.0, "年度營收除以總資產。"
+            ratios["sales_to_assets"],
+            1.0,
+            "年化營收除以總資產。" if financial_snapshot else "年度營收除以總資產。",
         ),
     }
     available = [
@@ -379,7 +447,7 @@ def assess_company_safety(
         formula_type=formula_type,
         annualization_factor=annualization_factor,
     )
-    if not aligned:
+    if not aligned and not financial_snapshot:
         result = _unavailable(
             "annual_statement_unavailable",
             "Altman 公式需要期間一致的年度財報；目前無法取得可核對的年度資產負債表與損益表。",
@@ -392,10 +460,12 @@ def assess_company_safety(
             }
         )
         return result
-    if coverage < 1.0:
+    if not aligned or coverage < 1.0:
         result = _unavailable(
             "insufficient_data",
-            "Altman 公式的五個必要比率未齊全，系統不以部分欄位代替完整公式。",
+            "季度財報參考所需欄位或期間不完整。"
+            if financial_snapshot
+            else "Altman 公式的五個必要比率未齊全，系統不以部分欄位代替完整公式。",
         )
         result.update(
             {
@@ -432,7 +502,6 @@ def assess_company_safety(
             else "Altman Z-Score"
         ),
         "status": "reference_rating",
-        "confidence": "reference_only",
         "coverage": 1.0,
         "target": "公司財務結構參考篩檢（不是未來 12 個月破產機率）",
         "model_version": MODEL_VERSION,
@@ -448,9 +517,9 @@ def assess_company_safety(
         ),
         "disclaimer": "本項僅供研究與教學參考，不構成投資建議、信用評等或破產機率。",
         "note": (
-            "採用可追溯的原始公開公司 Altman Z 公式與原始區間作參考；"
-            "尚未完成台灣 point-in-time 財報與財務危機結果的樣本外校準，"
-            "因此不產生正式 A–F 評級。"
+            "採用季度財報與年化營業利益及營收計算 Z-ref，未完成台灣歷史驗證，不產生正式評級。"
+            if financial_snapshot
+            else "採用原始公開公司 Altman Z 公式作參考，未完成台灣歷史驗證，不產生正式評級。"
         ),
         "deployment_gate": {
             "passed": False,
@@ -468,7 +537,10 @@ def assess_etf_structure(basic_info: Mapping[str, Any]) -> Dict[str, Any]:
     aum = _number(basic_info.get("total_assets"))
     volume = _number(basic_info.get("avg_volume"))
     expense = _number(basic_info.get("expense_ratio"))
-    premium = _number(basic_info.get("premium_pct"))
+    premium = (
+        _number(basic_info.get("premium_pct"))
+        if basic_info.get("nav_status") == "matched" else None
+    )
     tracking_index = basic_info.get("tracking_index")
 
     def item(
@@ -498,8 +570,8 @@ def assess_etf_structure(basic_info: Mapping[str, Any]) -> Dict[str, Any]:
         ),
         "cost": item(
             expense,
-            100 - expense * (10000 if expense < 1 else 100)
-            if expense is not None
+            100 - expense * 10000
+            if expense is not None and 0 <= expense < 1
             else None,
             "費用率越高，長期持有成本通常越高。",
         ),
@@ -553,7 +625,6 @@ def assess_etf_structure(basic_info: Mapping[str, Any]) -> Dict[str, Any]:
         "score": round(score, 2),
         "score_label": "ETF structure screen",
         "status": "experimental_not_validated",
-        "confidence": "low",
         "coverage": round(coverage, 2),
         "target": "ETF 結構與交易風險篩檢（不是成分股價格安全）",
         "model_version": "etf_structure_screen_v1",

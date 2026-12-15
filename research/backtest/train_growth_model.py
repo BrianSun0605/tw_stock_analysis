@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 from models.growth_features import FEATURE_NAMES, extract_growth_features, period_index  # noqa: E402
 
 
-MODEL_VERSION = "growth_revenue_v2"
+MODEL_VERSION = "growth_revenue_v3_candidate"
 TARGET_DESCRIPTION = "未來連續 12 個月營收總和相對過去連續 12 個月營收總和的成長率"
 HISTORY_MONTHS = 24
 
@@ -36,6 +36,10 @@ def file_sha256(path: Path) -> str:
 
 
 def build_samples(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.duplicated(["stock_id", "year", "month"]).any():
+        raise ValueError("Multiple vintages require an as-of panel before training")
+    if not frame["month"].between(1, 12).all():
+        raise ValueError("Invalid revenue month")
     records = []
     for stock_id, group in frame.groupby("stock_id", sort=True):
         values = {
@@ -61,11 +65,9 @@ def build_samples(frame: pd.DataFrame) -> pd.DataFrame:
             features = extract_growth_features(history)
             trailing_sum = float(np.sum(history[-12:]))
             future_sum = float(future.sum())
-            if features is None or trailing_sum < 120_000 or future_sum < 0:
+            if features is None or trailing_sum < 120_000 or not np.isfinite(future).all():
                 continue
             target = future_sum / trailing_sum - 1
-            if not -0.8 <= target <= 3.0:
-                continue
             year, observed_month = divmod(observed, 12)
             records.append(
                 {
@@ -93,6 +95,25 @@ def fit_ridge(x: np.ndarray, y: np.ndarray, alpha: float) -> Tuple[float, np.nda
         design.T @ y,
     )
     return float(coefficients[0]), coefficients[1:]
+
+
+def fit_robust_ridge(x, y, alpha):
+    """Huber reweighting limits the influence of extreme training residuals."""
+    design = np.column_stack((np.ones(len(x)), x))
+    penalty = np.diag([0.0] + [float(alpha)] * x.shape[1])
+    offset, slopes = fit_ridge(x, y, alpha)
+    beta = np.r_[offset, slopes]
+    for _ in range(20):
+        residual = y - design @ beta
+        scale = max(1e-6, 1.4826 * np.median(abs(residual - np.median(residual))))
+        weights = np.minimum(1.0, 1.345 * scale / np.maximum(abs(residual), 1e-10))
+        weighted = design.T * weights
+        update = np.linalg.solve(weighted @ design + penalty, weighted @ y)
+        if np.allclose(update, beta, rtol=1e-6, atol=1e-8):
+            beta = update
+            break
+        beta = update
+    return float(beta[0]), beta[1:]
 
 
 def predict(x: np.ndarray, intercept: float, coefficients: np.ndarray) -> np.ndarray:
@@ -187,7 +208,7 @@ def write_model_card(path: Path, artifact: Dict) -> None:
     baseline = artifact["baseline_metrics"]
     gates = artifact["deployment_gate"]
     lines = [
-        "# Growth Revenue Model v2",
+        "# Revenue Growth v3 Candidate",
         "",
         "## 白話結論",
         "",
@@ -212,7 +233,7 @@ def write_model_card(path: Path, artifact: Dict) -> None:
         f"- 調參：{artifact['splits']['validation']}。",
         f"- 最後測試：{artifact['splits']['test']}。",
         "- 只使用觀測日以前 24 個月營收；target 使用其後 12 個月。",
-        "- 訓練 target 最晚結束於 2022-12，驗證從 2023-01 才開始。",
+        "- 訓練 target 最晚結束於 2021-12，驗證結果最晚於 2023-12 結束。",
         f"- 母體涵蓋：來源 {artifact['population_coverage']['source_issuer_count']:,} 家、"
         f"合格 {artifact['population_coverage']['eligible_issuer_count']:,} 家、"
         f"測試 {artifact['population_coverage']['test_issuer_count']:,} 家上市／上櫃公司。",
@@ -225,7 +246,7 @@ def write_model_card(path: Path, artifact: Dict) -> None:
         "```",
         "",
         "- 特徵：近 3／6／12 個月營收年增率、成長加速度、近 3 個月動能、月年增率波動度、對數營收趨勢年化、季節性變異與近 12 個月營收規模 log10。",
-        "- 候選：五種 ridge 懲罰搭配 0 到 1、每 0.05 一格的收縮係數；中位殘差校正只用驗證期，因 MAE 的最佳中心估計是中位數。",
+        "- 候選：一般及 Huber 加權迴歸各五種懲罰搭配 0 到 1、每 0.05 一格的收縮係數；中位殘差校正只用驗證期，因 MAE 的最佳中心估計是中位數。",
         "- 2024 測試期不參與候選選擇或校正。正式評級門檻未通過前，字母結果只能是實驗參考。",
         "- 未來若通過全部門檻，A–F 規則依 artifact 內的 prediction 與 positive_growth_probability 門檻執行；未通過時不產生正式評級。",
         "",
@@ -242,11 +263,11 @@ def write_model_card(path: Path, artifact: Dict) -> None:
             "",
             "- 官方封存檔是本次下載時的修訂後版本，不是各月份當時保存的不可變快照；point-in-time 完整性未通過。",
             "- 只用營收歷史，無法預知併購、處分、停產、匯率突變、法規與一次性訂單。",
-            "- 排除未來 12 個月成長低於 -80% 或高於 300% 的結構性極端樣本。",
+            "- 預測值限制在 −80% 至 300%，實際成長超出此範圍仍納入誤差統計。",
             "- 本模型預測公司營收，不預測股價報酬，也未納入交易成本。",
             "- ETF 不適用；金融公司財務安全另用專用模型。",
             "- 取得真正 point-in-time 資料及更多滾動樣本外年份前，只能標示為實驗性模型。",
-            "- 公式採固定候選集，僅以 2023 驗證期選擇；2024 測試期不參與選擇或校準。",
+            "- 公式採固定候選集，僅以 2022 驗證期選擇；2024 測試期不參與選擇或校準。",
             "- 本項僅供研究與教學參考，不構成投資建議或報酬保證。",
             "",
         ]
@@ -255,18 +276,22 @@ def write_model_card(path: Path, artifact: Dict) -> None:
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def time_splits(samples):
+    """Every 12-month label must be observable before the next cohort starts."""
+    origin = samples.observed_period
+    train_set = samples[origin <= period_index(2020, 12)]
+    validation_set = samples[origin.between(period_index(2022, 1), period_index(2022, 12))]
+    test_set = samples[origin.between(period_index(2024, 1), period_index(2024, 12))]
+    for past, future in ((train_set, validation_set), (validation_set, test_set)):
+        if past.observed_period.max() + 12 >= future.observed_period.min():
+            raise ValueError("Overlapping forecast labels")
+    return train_set, validation_set, test_set
+
+
 def train(data_path: Path) -> Dict:
     frame = pd.read_csv(data_path, dtype={"stock_id": str})
     samples = build_samples(frame)
-    train_set = samples[samples.observed_period <= period_index(2021, 12)]
-    validation_set = samples[
-        (samples.observed_period >= period_index(2023, 1))
-        & (samples.observed_period <= period_index(2023, 12))
-    ]
-    test_set = samples[
-        (samples.observed_period >= period_index(2024, 1))
-        & (samples.observed_period <= period_index(2024, 12))
-    ]
+    train_set, validation_set, test_set = time_splits(samples)
     if min(len(train_set), len(validation_set), len(test_set)) < 500:
         raise RuntimeError(
             f"insufficient time split: train={len(train_set)}, "
@@ -288,12 +313,15 @@ def train(data_path: Path) -> Dict:
     y_validation = validation_set.target_growth.to_numpy(float)
     y_test = test_set.target_growth.to_numpy(float)
 
-    # This candidate family is fixed before the 2024 holdout is read: five
-    # ridge penalties and 21 monotonic shrinkage values. Selection uses 2023
-    # only, then the 2024 cohort is evaluated once at the end.
+    # Predeclare both estimators. Never select on holdout MAE.
     candidates = []
-    for alpha in (0.1, 1.0, 10.0, 100.0, 1000.0):
-        intercept, coefficients = fit_ridge(x_train, y_train, alpha)
+    families = (("ridge", fit_ridge), ("Huber ridge", fit_robust_ridge))
+    for family, fit, alpha in (
+        (name, solver, a)
+        for name, solver in families
+        for a in (0.1, 1.0, 10.0, 100.0, 1000.0)
+    ):
+        intercept, coefficients = fit(x_train, y_train, alpha)
         raw_validation_prediction = predict(x_validation, intercept, coefficients)
         for shrinkage in np.linspace(0.0, 1.0, 21):
             validation_prediction, offset = calibrate_for_mae(
@@ -304,6 +332,7 @@ def train(data_path: Path) -> Dict:
                     "validation_mae": float(
                         np.mean(np.abs(validation_prediction - y_validation))
                     ),
+                    "family": family,
                     "alpha": float(alpha),
                     "shrinkage": float(shrinkage),
                     "median_calibration_offset": float(offset),
@@ -322,17 +351,19 @@ def train(data_path: Path) -> Dict:
     residuals = y_validation - validation_prediction
     raw_test_prediction = predict(x_test, intercept, coefficients)
     test_prediction = np.clip(raw_test_prediction * shrinkage + offset, -0.8, 3.0)
-    test_probabilities = positive_probabilities(test_prediction, residuals)
+    # Validate exactly the same quantile grid and clipping used at runtime.
+    grid = np.quantile(residuals, np.linspace(0, 1, 101))
+    test_probabilities = positive_probabilities(test_prediction, grid)
     metrics = {
         "sample_count": int(len(test_set)),
         **regression_metrics(y_test, test_prediction),
         **classification_metrics(y_test, test_prediction, test_probabilities),
     }
-    low_residual, high_residual = np.quantile(residuals, [0.1, 0.9])
+    low_residual, high_residual = grid[10], grid[90]
     metrics["interval_80_coverage"] = float(
         np.mean(
-            (y_test >= test_prediction + low_residual)
-            & (y_test <= test_prediction + high_residual)
+            (y_test >= np.clip(test_prediction + low_residual, -0.8, 3.0))
+            & (y_test <= np.clip(test_prediction + high_residual, -0.8, 3.0))
         )
     )
 
@@ -372,6 +403,9 @@ def train(data_path: Path) -> Dict:
             "threshold": "0.75 to 0.85",
             "passed": 0.75 <= metrics["interval_80_coverage"] <= 0.85,
         },
+        "non_overlapping_labels": {
+            "value": True, "threshold": "all labels mature before the next split", "passed": True,
+        },
         "point_in_time_archive": {
             "value": False,
             "threshold": "must be true",
@@ -391,7 +425,7 @@ def train(data_path: Path) -> Dict:
         "test_sample_count": int(len(test_set)),
         "coverage_note": (
             "All issuers with 24 consecutive reported months, a positive trailing "
-            "revenue base, and an in-scope future target are included; this is not "
+            "revenue base, and a complete future target are included; this is not "
             "a single-security or single-industry backtest."
         ),
     }
@@ -418,10 +452,10 @@ def train(data_path: Path) -> Dict:
         "shrinkage": shrinkage,
         "median_calibration_offset": offset,
         "validation_selection": {
-            "candidate_family": "ridge + monotonic shrinkage + median-MAE calibration",
+            "candidate_family": selected["family"] + " + shrinkage + median calibration",
             "candidate_count": int(len(candidates)),
             "validation_mae": float(selected["validation_mae"]),
-            "selection_period": "observed 2023-01 to 2023-12 only",
+            "selection_period": "observed 2022-01 to 2022-12 only",
         },
         "formula": {
             "type": "ridge_shrink_median_v1",
@@ -446,8 +480,8 @@ def train(data_path: Path) -> Dict:
             "t21sc03_{roc_year}_{month}_0.html"
         ),
         "splits": {
-            "train": "observed <= 2021-12; targets end <= 2022-12",
-            "validation": "observed 2023-01 to 2023-12",
+            "train": "observed <= 2020-12; targets end <= 2021-12",
+            "validation": "observed 2022-01 to 2022-12",
             "test": "observed 2024-01 to 2024-12; targets end <= 2025-12",
         },
         "split_sample_counts": {
@@ -465,7 +499,7 @@ def train(data_path: Path) -> Dict:
         "limitations": [
             "official archive is revision-latest, not immutable point-in-time data",
             "revenue-only model cannot anticipate structural corporate events",
-            "extreme target growth outside -80% to +300% is out of scope",
+            "predictions are clipped but extreme outcomes remain in evaluation",
             "does not predict stock returns",
         ],
     }
@@ -489,6 +523,9 @@ def main(argv=None) -> int:
         default=ROOT / "research" / "model_cards" / f"{MODEL_VERSION}.md",
     )
     args = parser.parse_args(argv)
+    active = ROOT / "models" / "artifacts" / "growth_revenue_v2.json"
+    if args.artifact.resolve() == active.resolve():
+        parser.error("Research output cannot replace the active model")
     artifact = train(args.data)
     atomic_json(args.artifact, artifact)
     write_model_card(args.model_card, artifact)

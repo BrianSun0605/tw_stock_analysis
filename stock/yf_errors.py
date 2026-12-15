@@ -1,5 +1,7 @@
 """Stable exception boundary for yfinance and its HTTP transport."""
 
+import json
+
 import requests
 from yfinance import exceptions as yf_exceptions
 
@@ -16,6 +18,7 @@ except ImportError:  # pragma: no cover - older yfinance transports
 
 _exceptions = [
     requests.RequestException,
+    json.JSONDecodeError,
     TimeoutError,
     ConnectionError,
 ]
@@ -24,6 +27,7 @@ if CurlRequestException is not None:
 if peewee is not None:
     _exceptions.extend((peewee.OperationalError, peewee.DatabaseError))
 for name in (
+    "YFException",
     "YFInvalidPeriodError",
     "YFNotImplementedError",
     "YFPricesMissingError",

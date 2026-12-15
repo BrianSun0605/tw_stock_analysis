@@ -34,7 +34,7 @@ def extract_growth_features(values: Iterable[float]) -> Optional[Dict[str, float
         return None
     previous = history[:12]
     current = history[12:]
-    if previous.sum() <= 0 or current.sum() <= 0:
+    if np.any(previous <= 0) or current.sum() <= 0 or current[-6:-3].sum() <= 0:
         return None
 
     def growth(months: int) -> float:

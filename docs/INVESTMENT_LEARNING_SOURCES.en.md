@@ -1,10 +1,10 @@
 # Investment Learning Lab: Content and Source Verification
 
-Updated: 2026-07-20
+Updated: 2026-12-15
 
 ## Scope and design principles
 
-Investment Learning Lab is an offline, bilingual investor-education feature with seven learning tracks, 44 concepts, and 220 questions. It covers investment foundations; candlesticks and price charts; financial statements and valuation; ETFs and asset allocation; industry research; news and media literacy; and strategy, behavior, and risk management.
+Investment Learning Lab is an offline, bilingual investor-education feature with seven learning tracks, 44 concepts, and 260 questions including 40 calculation exercises. It covers investment foundations; candlesticks and price charts; financial statements and valuation; ETFs and asset allocation; industry research; news and media literacy; and strategy, behavior, and risk management.
 
 - Questions are newly authored from verifiable definitions, risk disclosures, and verification methods in the cited materials. They do not reproduce source text.
 - Questions do not give buy/sell instructions, predict prices, guarantee returns, or present a technical indicator as a stand-alone trading signal.

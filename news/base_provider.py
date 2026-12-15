@@ -18,6 +18,8 @@ class NewsItem:
     matched_keyword: str = ""
     sentiment: str = ""
     is_fallback: bool = False
+    sentiment_reason: str = ""
+    sentiment_evidence: str = ""
 
 
 class BaseNewsProvider:

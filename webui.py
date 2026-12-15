@@ -219,6 +219,7 @@ def _task_snapshot(task_id, task):
     return {
         "task_id": task_id,
         "query": task["query"],
+        "last_event_id": task["next_event_id"] - 1,
         "status": task["status"],
         "stage": task["stage"],
         "stage_total": task["stage_total"],
@@ -259,7 +260,8 @@ def _publish(task_id: str, event_type: str, value=None) -> None:
             preview_bytes = _serialized_size(preview)
             if preview_bytes > MAX_TASK_RESULT_BYTES:
                 raise AnalysisError("分析結果超過 64 MiB 記憶體上限，已停止工作。")
-            event["data"] = preview
+            # Store only a marker in the 4 MiB event ring. A valid chart
+            # preview may be larger and already has its own 64 MiB limit.
             task["preview"] = preview
             task["status"] = "analyzing"
             task["message"] = "分析結果已可查看"
@@ -546,8 +548,10 @@ def create_app(
         language = (
             payload.get("language", "zh-TW") if isinstance(payload, dict) else "zh-TW"
         )
-        language = language if language in {"zh-TW", "en"} else "zh-TW"
+        language = "en" if language == "en" else "zh-TW"
         _prune_tasks()
+        if not app.testing:
+            cleanup_runtime_storage()
         with tasks_lock:
             active_count = sum(
                 task["status"] in ACTIVE_TASK_STATES for task in tasks.values()
@@ -679,6 +683,8 @@ def create_app(
                 if pending:
                     for event in pending:
                         cursor = event["id"]
+                        if event["type"] == "result":
+                            event = {**event, "data": task["preview"]}
                         payload = json.dumps(
                             event,
                             ensure_ascii=False,
