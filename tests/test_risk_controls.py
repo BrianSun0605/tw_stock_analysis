@@ -147,10 +147,12 @@ def test_qtr_provider_conflict_blocks_pricing():
         observations, _ = data.get_eps_data("TEST")
     model = ValuationAnalyzer("TEST", observations, {}, [], {}, {"currentPrice": 12})
     assert model.full_analysis()["valuation_status"] == "source_conflict"
+    component = model.calculate_health_score()["components"]["valuation"]
+    assert component["score"] is None and component["reason"] == "source_conflict"
     assert model.get_fair_price_range() is None
 
 
-def test_earnings_check_uses_same_quarter_blocks_and_excludes_anomalous_valuation():
+def test_concentrated_earnings_use_same_quarter_median_for_health_only():
     eps = [
         {"year": 2022 + i // 4, "quarter": i % 4 + 1, "eps": amount}
         for i, amount in enumerate([1] * 11 + [10])
@@ -162,7 +164,14 @@ def test_earnings_check_uses_same_quarter_blocks_and_excludes_anomalous_valuatio
     check = fp["earnings_check"]
     assert check["median_eps"] == 4 and check["median_price"] == 60
     assert fp["ttm_eps"] == 13 and "concentrated" in check["flags"]
-    assert report["health_score"]["components"]["valuation"]["status"] == "unavailable"
+    component = report["health_score"]["components"]["valuation"]
+    assert component["status"] == "available" and component["weight"] == "20%"
+    assert component["basis"] == "median_eps" and component["eps_used"] == 4
+    assert component["pe_used"] == 15 and component["score"] == 50
+    assert fp["current_pe"] == 4.62 and fp["fair"] == 195
+    assert report["health_score"]["total_score"] is None
+    assert "未列入健康度" not in report["analysis_text"]
+    assert any(w["type"] == "獲利波動" for w in report["risk_warnings"])
 
 
 def test_financial_screen_needs_consolidated_equity_and_matching_balance():

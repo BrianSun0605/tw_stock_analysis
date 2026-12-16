@@ -230,6 +230,7 @@ main { width: min(1440px, calc(100% - 40px)); margin: 0 auto; }
 .score-track::-webkit-progress-value { background: var(--blue-600); }
 .score-track::-moz-progress-bar { background: var(--blue-600); }
 .score-value { color: var(--slate-700); font-size: 12px; text-align: right; }
+.score-detail { grid-column: 1 / -1; margin-top: -5px; color: var(--slate-600); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .score-row.unavailable .score-value { color: var(--slate-500); }
 
 .risk-list, .event-list, .news-list { margin: 0; padding: 0; list-style: none; }

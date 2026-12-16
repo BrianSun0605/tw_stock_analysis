@@ -10,6 +10,7 @@ from valuation.annual import annual_inputs, quality_signals
 
 
 MIN_SCORE_COVERAGE = 0.70
+MIN_PE_DAYS = 60
 
 
 # ═══════════════════════════════════════════════════
@@ -270,7 +271,7 @@ class ValuationAnalyzer:
             np.array(self._daily_prices) if self._daily_prices else np.array([])
         )
 
-        if len(self._pe_arr) >= 60:
+        if len(self._pe_arr) >= MIN_PE_DAYS:
             self._pe_percentiles = {
                 "p5": float(np.percentile(self._pe_arr, 5)),
                 "p10": float(np.percentile(self._pe_arr, 10)),
@@ -377,7 +378,7 @@ class ValuationAnalyzer:
             "expensive": None,
         }
         if not self._pe_percentiles:
-            result["note"] = "近一年可配對的正本益比少於 60 個交易日。"
+            result["note"] = f"近一年可配對的正本益比少於 {MIN_PE_DAYS} 個交易日。"
             return result
 
         # Publish the actual multipliers used, so values can be reproduced.
@@ -629,7 +630,7 @@ class ValuationAnalyzer:
 
     def calculate_health_score(self) -> Dict[str, Any]:
         """Return a score only when enough weighted inputs exist for a useful summary."""
-        fair = self.get_fair_price_range()
+        valuation = self._valuation_component(self.get_fair_price_range())
         peg = self.get_peg()
         rev = self.assess_revenue_growth()
         has_price_momentum = any(
@@ -647,14 +648,7 @@ class ValuationAnalyzer:
                 or peg.get("eps_growth_rate") is not None,
                 self._score_growth(rev, peg),
             ),
-            "valuation": (
-                0.20,
-                bool(
-                    fair and fair.get("current_pe") and fair.get("pe_p50")
-                    and not (fair.get("earnings_check") or {}).get("flags")
-                ),
-                self._score_valuation(fair),
-            ),
+            "valuation": (0.20, valuation["score"] is not None, valuation["score"]),
             "profitability": (
                 0.18,
                 any(
@@ -698,6 +692,9 @@ class ValuationAnalyzer:
             }
             for name, (weight, available, score) in definitions.items()
         }
+        components["valuation"].update(
+            {key: value for key, value in valuation.items() if key != "score"}
+        )
         if coverage < MIN_SCORE_COVERAGE:
             return {
                 "total_score": None,
@@ -753,23 +750,90 @@ class ValuationAnalyzer:
 
         return _clamp(score, 0, 100)
 
-    def _score_valuation(self, fair) -> float:
-        """估值評分採目前 PE 相對個股歷史中位數。"""
-        score = 50.0
+    def _valuation_status(self) -> str:
+        """The price scenarios and health component share the same data checks."""
+        if self.ttm_eps is None:
+            return self.ttm_source
+        if self.ttm_eps <= 0:
+            return "nonpositive"
+        if self.current_price <= 0:
+            return "missing_price"
+        if not self._pe_percentiles:
+            return "short_history"
+        return "available"
 
-        if fair and fair.get("current_pe") and fair.get("pe_p50"):
-            cur_pe = fair["current_pe"]
-            med_pe = fair["pe_p50"]
-            ratio = cur_pe / med_pe if med_pe else 1.0
+    def _valuation_component(self, fair):
+        """Compare P/E with the stock's own history, guarding against EPS spikes."""
+        days = len(self._daily_pe)
 
-            if ratio <= 1:
-                score += 45 * (1 - ratio)
-            else:
-                score -= 25 * (ratio - 1)
-                if ratio > 2:
-                    score -= 5 * (ratio - 2)
+        def skip(reason, zh, en):
+            return {
+                "score": None, "reason": reason, "sample_size": days,
+                "note": zh, "note_en": en,
+            }
 
-        return _clamp(score, 10, 100)
+        status = self._valuation_status()
+        if status != "available":
+            messages = {
+                "source_stale": ("行情或 EPS 為舊快取。", "Price or EPS is stale."),
+                "source_conflict": ("單季 EPS 來源不一致。", "Quarterly EPS sources disagree."),
+                "conflict": ("近四季 EPS 正負號不一致。", "Trailing EPS sources disagree on the sign."),
+                "nonpositive": ("近四季 EPS ≤ 0，本益比不適用。", "Trailing EPS is zero or negative."),
+                "stale": ("缺少已到申報期限的最新季報。", "The latest filing is overdue."),
+                "missing_price": ("缺少有效股價。", "No valid price."),
+                "short_history": (
+                    f"近一年僅有 {days} 個有效本益比交易日，至少需 {MIN_PE_DAYS} 日。",
+                    f"Only {days} valid P/E days in the past year. At least {MIN_PE_DAYS} required.",
+                ),
+                "missing": ("無法取得近四季 EPS。", "Trailing EPS is missing."),
+            }
+            return skip(status, *messages.get(status, messages["missing"]))
+        if not fair or not fair.get("current_pe") or not fair.get("pe_p50"):
+            return skip("invalid_pe", "無法取得有效本益比。", "No usable P/E multiple.")
+
+        check = fair.get("earnings_check") or {}
+        flags = check.get("flags", [])
+        basis = "trailing_eps"
+        eps = fair["ttm_eps"]
+        pe = fair["current_pe"]
+        zh, en = "近四季 EPS", "Trailing EPS"
+        # A rising multi-year trend can trigger both wide_range and deviation.
+        # Only a concentrated quarter or a loss year requires a second EPS basis.
+        if "concentrated" in flags or "loss_year" in flags:
+            years = check["years"]
+            baseline = check.get("median_eps")
+            if years == 2 and min(check["annual_eps"]) > 0:
+                baseline = fair.get("two_year_eps")
+            if not baseline or baseline <= 0:
+                return skip(
+                    "no_positive_baseline",
+                    "獲利集中或曾有年度虧損，缺少可供比對的正值跨年 EPS。",
+                    "Concentrated earnings or a loss year with no positive multi-year EPS baseline.",
+                )
+            # Older, higher earnings must never boost the score after a decline.
+            if baseline < eps:
+                eps = baseline
+                pe = round(self.current_price / eps, 2)
+                if years == 2:
+                    basis = "two_year_eps"
+                    zh, en = "兩年平均 EPS", "Two-year mean EPS"
+                else:
+                    basis = "median_eps"
+                    zh, en = f"近 {years} 年 EPS 中位數", f"{years}-year median EPS"
+
+        median = fair["pe_p50"]
+        ratio = pe / median
+        if ratio <= 1:
+            score = 50 + 45 * (1 - ratio)
+        else:
+            score = 50 - 25 * (ratio - 1) - 5 * max(0, ratio - 2)
+        return {
+            "score": _clamp(score, 10, 100),
+            "basis": basis, "eps_used": eps, "pe_used": pe, "pe_p50": median,
+            "sample_size": days,
+            "note": f"依{zh} {eps:g} 元計算，本益比 {pe:g} 倍，歷史中位數 {median:g} 倍。",
+            "note_en": f"{en} {eps:g} TWD. Scoring P/E {pe:g}x vs historical median {median:g}x.",
+        }
 
     def _score_profitability(self) -> float:
         """Profitability score based on comparable ratios, not absolute EPS."""
@@ -1078,7 +1142,7 @@ class ValuationAnalyzer:
         if (fair or {}).get("earnings_check", {}) and fair["earnings_check"]["flags"]:
             warnings.append({
                 "type": "獲利波動", "level": "yellow", "horizon": "mid",
-                "msg": "獲利集中或跨年差異大，歷史本益比情境不納入健康度。",
+                "msg": "獲利集中或跨年差異大，請核對財報附註與估值計分依據。",
             })
         elif fair and fair.get("current_pe") and fair.get("pe_p25"):
             if fair["current_pe"] < fair["pe_p25"] * 0.8:
@@ -1258,7 +1322,7 @@ class ValuationAnalyzer:
 
         # PE 分析
         if ((fair or {}).get("earnings_check") or {}).get("flags"):
-            lines.append("獲利集中或波動偏大，價格情境未列入健康度計分。")
+            lines.append(score["components"]["valuation"]["note"])
         elif fair and fair.get("current_pe") and fair.get("pe_p50"):
             cur_pe = fair["current_pe"]
             med_pe = fair["pe_p50"]
@@ -1455,12 +1519,7 @@ class ValuationAnalyzer:
                 "analysis_text": self._generate_etf_analysis_text(),
             }
         return {
-            "valuation_status": (
-                self.ttm_source if self.ttm_eps is None
-                else "nonpositive" if self.ttm_eps <= 0
-                else "short_history" if not self._pe_percentiles
-                else "available"
-            ),
+            "valuation_status": self._valuation_status(),
             "fair_price_range": self.get_fair_price_range(),
             "margin_of_safety": self.get_margin_of_safety(),
             "peg": self.get_peg(),

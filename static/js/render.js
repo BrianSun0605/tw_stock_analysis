@@ -265,6 +265,7 @@ function renderValuation(data) {
     stale: L("最新已到申報期限的季報尚未取得，暫停估值。", "Earnings are overdue for this price date. Valuation paused."),
     conflict: L("季度加總與備援 EPS 的正負號不一致，暫停估值。", "Earnings sources disagree on the sign of EPS. Valuation paused."),
     short_history: L("近一年有效本益比不足 60 個交易日，暫不推算價格區間。", "Fewer than 60 usable P/E observations over the past year. No range computed."),
+    missing_price: L("缺少有效股價，估值暫停。", "No valid price. Valuation paused."),
     missing: L("無法取得連續四季 EPS 或可核對的近期 EPS。", "Four consecutive quarters or a trailing EPS value are required."),
   };
   const reason = reasons[data.data_quality?.valuation_status];
@@ -296,8 +297,10 @@ function renderValuation(data) {
         deviation: ["近四季 EPS 偏離跨年中位數至少 30%", "Trailing EPS differs from median by at least 30%"],
       };
       const explanations = check.flags.map(key => L(...flags[key])).join(" · ");
-      setText("valuationNote", L(`${explanations}。此時估值不計入健康度。請查財報附註確認是否包含一次性損益。`,
-        `${explanations}. Valuation excluded from health. Check disclosures for nonrecurring earnings.`));
+      setText("valuationNote", [reason, L(
+        `${explanations}。請核對財報附註中的一次性損益。計分依據見七維度健康度。`,
+        `${explanations}. Check disclosures for one-off items. See the health panel for the scoring basis.`
+      )].filter(Boolean).join(" "));
     }
     if (present(fair.two_year_price)) items.push(metric(L("兩年平均獲利情境", "Two-year earnings scenario"), money(fair.two_year_price),
       L(`近八季 EPS ÷ 2 = ${number(fair.two_year_eps, 4)}，同樣乘以 P50`, `Eight quarters ÷ 2 = ${number(fair.two_year_eps, 4)}, also multiplied by P50`)));
@@ -314,10 +317,17 @@ function renderHealth(data) {
   setText("healthCoverage", present(health.coverage) ? L(`覆蓋率 ${percentDecimal(health.coverage, 0)}`, `Coverage ${percentDecimal(health.coverage, 0)}`) : L("覆蓋率 —", "Coverage —"));
   const rows = Object.entries(health.components || {}).map(([key, item]) => {
     const available = item?.status === "available" && present(item.score);
+    const detail = key === "valuation" ? L(item?.note, item?.note_en) : null;
+    const label = t(componentNames[key] || key);
+    const value = available ? number(item.score, 1) : detail ? L("未計分", "N/A") : t("資料不足");
+    const track = available
+      ? node("progress", { className: "score-track", max: "100", value: Math.max(0, Math.min(100, Number(item.score))), "aria-label": L(`${label}分數`, `${label} score`) })
+      : node("span", { className: "score-track", "aria-hidden": "true" });
     return node("div", { className: `score-row${available ? "" : " unavailable"}` }, [
-      node("div", { className: "score-label" }, [t(componentNames[key] || key), node("small", { text: L(`權重 ${item?.weight || "—"}`, `Weight ${item?.weight || "—"}`) })]),
-      node("progress", { className: "score-track", max: "100", value: available ? Math.max(0, Math.min(100, Number(item.score))) : 0, "aria-label": L(`${componentNames[key] || key}分數`, `${t(componentNames[key] || key)} score`) }),
-      node("div", { className: "score-value", text: available ? number(item.score, 1) : t("資料不足") }),
+      node("div", { className: "score-label" }, [label, node("small", { text: L(`權重 ${item?.weight || "—"}`, `Weight ${item?.weight || "—"}`) })]),
+      track,
+      node("div", { className: "score-value", text: value }),
+      detail ? node("small", { className: "score-detail", text: detail }) : null,
     ]);
   });
   replace("healthComponents", rows.length ? rows : empty());

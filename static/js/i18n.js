@@ -110,7 +110,7 @@ const en = {
   "產業備援": "Industry fallback",
   "關鍵字分類": "Keyword classification",
   "獲利波動": "Earnings variability",
-  "獲利集中或跨年差異大，歷史本益比情境不納入健康度。": "Concentrated or variable earnings. P/E valuation excluded from the health score.",
+  "獲利集中或跨年差異大，請核對財報附註與估值計分依據。": "Earnings are concentrated or variable. Check the disclosures and valuation scoring basis.",
   "未取得可驗證的公司相關新聞。": "No verifiable company-related news was obtained.",
   "未使用產業新聞備援。": "Industry-news fallback was not used.",
   "未命名新聞": "Untitled news item",

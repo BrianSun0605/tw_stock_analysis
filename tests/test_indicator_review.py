@@ -46,6 +46,10 @@ def test_trailing_earnings_do_not_receive_a_second_growth_premium():
     assert result["margin_of_safety"]["margin_of_safety_pct"] == 0
     assert "safe_buy_price" not in result["margin_of_safety"]
     assert result["overall_rating"] is None
+    valuation = result["health_score"]["components"]["valuation"]
+    assert valuation["basis"] == "two_year_eps"
+    assert valuation["eps_used"] == 5.005 and valuation["pe_used"] == 20.38
+    assert valuation["score"] == 41.0
 
 
 def test_short_history_keeps_eps_and_current_pe_only():
@@ -54,6 +58,10 @@ def test_short_history_keeps_eps_and_current_pe_only():
     assert data["fair_price_range"]["fair"] is None
     assert data["fair_price_range"]["current_pe"] == 15
     assert data["margin_of_safety"] is None
+    component = data["health_score"]["components"]["valuation"]
+    assert component["score"] is None and component["reason"] == "short_history"
+    assert "59" in component["note"] and "60" in component["note_en"]
+    assert sample(60).calculate_health_score()["components"]["valuation"]["score"] is not None
 
 
 def test_yahoo_fallback_does_not_revive_conflicting_or_stale_eps():
@@ -63,6 +71,8 @@ def test_yahoo_fallback_does_not_revive_conflicting_or_stale_eps():
     ]:
         data = sample(**args).full_analysis()
         assert data["valuation_status"] == reason
+        component = data["health_score"]["components"]["valuation"]
+        assert component["reason"] == reason and component["score"] is None
         assert data["fair_price_range"] is None and data["peg"]["peg"] is None
         assert data["quality_score"]["graham_number"] is None
 

@@ -300,7 +300,7 @@ class PDFReport:
         """Translate the analyser's risk-message templates without touching raw data."""
         message = str(value or "No detail provided")
         exact = {
-            "獲利集中或跨年差異大，歷史本益比情境不納入健康度。": "Earnings are concentrated or variable. P/E valuation excluded from health.",
+            "獲利集中或跨年差異大，請核對財報附註與估值計分依據。": "Earnings are concentrated or variable. Check the disclosures and valuation scoring basis.",
             "採過去兩組四季盈餘比較，無法推論未來成長。": "Growth compares two consecutive four-quarter periods and may not persist.",
             "本益比數據不足，無法計算 PEG": "P/E data is insufficient; PEG cannot be calculated.",
             "需要兩組完整且連續的四季 EPS 才能計算成長率": "Two complete, consecutive sets of four quarterly EPS observations are required to calculate growth.",
@@ -448,7 +448,10 @@ class PDFReport:
 
         current_pe = fair.get("current_pe")
         median_pe = fair.get("pe_p50")
-        if isinstance(current_pe, (int, float)) and isinstance(median_pe, (int, float)):
+        valuation_note = ((health.get("components") or {}).get("valuation") or {}).get("note_en")
+        if (fair.get("earnings_check") or {}).get("flags") and valuation_note:
+            lines.append(valuation_note)
+        elif isinstance(current_pe, (int, float)) and isinstance(median_pe, (int, float)):
             if current_pe < median_pe * 0.9:
                 assessment = "relatively low"
             elif current_pe > median_pe * 1.1:
@@ -1071,13 +1074,14 @@ class PDFReport:
             self._multi_cell(0, 6, f"{label}  {check['median_eps']} × {fair['pe_p50']} = {check['median_price']:.2f}")
         if check.get("flags"):
             self._multi_cell(0, 6, (
-                "Earnings are concentrated or variable. Review one-off items. Valuation excluded from health."
-                if english else "獲利集中或跨年差異大，估值不計入健康度。請核對財報附註的非經常性損益。"
+                "Earnings are concentrated or variable. Review disclosures for one-off items."
+                if english else "獲利集中或跨年差異大，請核對財報附註的非經常性損益。"
             ))
 
     @staticmethod
     def _valuation_note(value, english=False):
         notes = {
+            "missing_price": ("缺少有效股價。", "No valid price."),
             "missing": ("缺少可核對的近四季 EPS。", "Trailing EPS is unavailable."),
             "source_stale": ("行情或單季 EPS 是舊快取，暫停估值。", "Stale price or quarterly EPS. Valuation paused."),
             "source_conflict": ("單季 EPS 來源差異過大，暫停估值。", "Quarterly EPS sources disagree. Valuation paused."),
@@ -1145,19 +1149,22 @@ class PDFReport:
             for key, item in components.items():
                 score = item.get("score") if isinstance(item, dict) else None
                 weight = item.get("weight", "-") if isinstance(item, dict) else "-"
-                status = item.get("status", "") if isinstance(item, dict) else ""
                 display = (
                     f"{score:.1f} / 100"
                     if isinstance(score, (int, float))
-                    else "Insufficient data"
+                    else "Not scored" if key == "valuation" else "Insufficient data"
                 )
                 rows.append(
                     (
                         f"{labels.get(key, key)} (weight {weight})",
-                        f"{display}; {status}".strip("; "),
+                        display,
                     )
                 )
             self._render_table((105, 85), rows, font_size=8)
+            note = (components.get("valuation") or {}).get("note_en")
+            if note:
+                self._font("", 9)
+                self._multi_cell(0, 6, f"Valuation scoring · {note}")
 
         quality_rows = [
             (label, str(quality[key]))
@@ -2448,11 +2455,18 @@ class PDFReport:
                         self.pdf.cell(
                             score_w,
                             5,
-                            f"{cs:.0f}",
+                            f"{cs:.1f}",
                             new_x="LMARGIN",
                             new_y="NEXT",
                             align="R",
                         )
+
+                component = (score.get("components") or {}).get("valuation") or {}
+                if component.get("note"):
+                    points = component.get("score")
+                    label = f"{points:.1f} 分" if points is not None else "未計分"
+                    self._font("", 9)
+                    self._multi_cell(0, 6, f"估值 {label}。{component['note']}")
 
             if warnings:
                 self.pdf.ln(3)

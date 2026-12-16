@@ -121,4 +121,38 @@ assert.match(elements.get("kpiFairLabel").textContent, /跨年/);
 assert.match(buildSummaryCsv(concentrated, "en"), /"Median earnings scenario","61.5"/);
 renderResult(scenarios);
 assert.doesNotMatch(elements.get("kpiFairLabel").textContent, /跨年/);
+// A component can be valid even when the total is below the coverage threshold.
+const valuation = {
+  status: "available", score: 58.8, weight: "20%", basis: "median_eps",
+  eps_used: 4.795, pe_used: 16.02,
+  note: "依近 4 年 EPS 中位數 4.795 元計算。", note_en: "4-year median EPS 4.795 TWD.",
+};
+const scored = {
+  ...concentrated,
+  health_score: { score: null, coverage: 0.62, components: { valuation } },
+};
+renderResult(scored);
+const healthText = () => JSON.stringify(elements.get("healthComponents"));
+assert.match(healthText(), /58\.8/);
+assert.match(healthText(), /4 年 EPS 中位數/);
+assert.doesNotMatch(healthText(), /資料不足/);
+assert.doesNotMatch(elements.get("valuationNote").textContent, /不計入健康度/);
+assert.match(buildSummaryCsv(scored), /"健康度估值分數","58.8"/);
+const shortHistory = {
+  ...concentrated,
+  data_quality: { valuation_status: "short_history" },
+  health_score: { components: { valuation: {
+    status: "unavailable", weight: "20%", score: null, reason: "short_history",
+    note: "僅有 59 個交易日，至少需 60 日。", note_en: "Only 59 days. At least 60 required.",
+  } } },
+};
+renderResult(shortHistory);
+assert.match(healthText(), /未計分/);
+assert.match(healthText(), /59.*60/);
+assert.doesNotMatch(healthText(), /58\.8|4 年 EPS 中位數/);
+assert.match(elements.get("valuationNote").textContent, /不足 60 個交易日/);
+assert.match(buildSummaryCsv(shortHistory, "en"), /"Valuation score","Not scored"/);
+assert.match(buildSummaryCsv(scored, "en"), /"P\/E used for scoring","16.02"/);
+assert.match(buildSummaryCsv(scored, "en"), /4-year median EPS/);
+assert.match(buildSummaryCsv(shortHistory, "en"), /Only 59 days/);
 console.log("Browser contracts passed");

@@ -75,6 +75,13 @@ export function buildSummaryCsv(data, language = "zh-TW") {
     add("健康度", "Health score", health.score);
     add("健康度資料覆蓋率", "Health-data coverage", health.coverage);
     add("估值狀態", "Valuation status", data.data_quality?.valuation_status);
+    const valuation = health.components?.valuation;
+    if (valuation) {
+      add("健康度估值分數", "Valuation score", valuation.score ?? L("未計分", "Not scored"));
+      add("估值計分依據", "Valuation scoring basis", L(valuation.note, valuation.note_en));
+      add("計分採用 EPS", "EPS used for scoring", valuation.eps_used);
+      add("計分採用本益比", "P/E used for scoring", valuation.pe_used);
+    }
     add("近四季 EPS", "Trailing EPS", fair.ttm_eps);
     add("近四季 EPS 來源", "Trailing EPS source", fair.ttm_source);
     add("樣本日數", "Sample size (days)", fair.sample_size);

@@ -160,3 +160,80 @@ def test_zero_trailing_eps_is_not_replaced_with_an_old_positive_window():
     assert analyzer.get_fair_price_range() is None
     quarters.append(_eps(2025, 3))
     assert _analyzer(quarters).get_fair_price_range() is None
+
+
+def _valuation_fixture(earnings, **info):
+    # The latest available report on all 60 price dates is 2025 Q2.
+    first_year = 2026 - len(earnings) // 4
+    eps = [_eps(first_year + i // 4, i % 4 + 1, v) for i, v in enumerate(earnings)]
+    prices = pd.DataFrame(
+        {"close": 120.0}, index=pd.bdate_range("2025-08-15", periods=60)
+    )
+    return ValuationAnalyzer(
+        "TEST", eps, {"1y": {"df": prices}, "3m": {"df": prices}}, [], {},
+        {"currentPrice": 120.0, "returnOnAssets": 0.03, **info},
+    )
+
+
+def test_sustained_growth_keeps_valuation_and_contributes_to_weighted_total():
+    model = _valuation_fixture([1] * 4 + [2] * 4 + [4] * 4)
+    report = model.full_analysis()
+    fair = report["fair_price_range"]
+    assert set(fair["earnings_check"]["flags"]) == {"wide_range", "deviation"}
+    score = report["health_score"]
+    component = score["components"]["valuation"]
+    assert report["valuation_status"] == component["status"] == "available"
+    assert component["basis"] == "trailing_eps" and component["eps_used"] == 16
+    assert component["pe_used"] == 7.5 and component["pe_p50"] == 10
+    assert component["score"] == 61.2
+    assert score["coverage"] == 0.8 and score["total_score"] is not None
+    # Changing the spot price affects only the valuation component in this fixture.
+    doubled = _valuation_fixture([1] * 4 + [2] * 4 + [4] * 4, currentPrice=240)
+    higher = doubled.calculate_health_score()
+    assert higher["coverage"] == score["coverage"]
+    assert abs((score["total_score"] - higher["total_score"]) - (61.25 - 37.5) * 0.2 / 0.8) < 0.11
+
+
+def test_older_high_eps_cannot_boost_a_declining_company():
+    model = _valuation_fixture([3] * 4 + [2] * 4 + [1, 1, 1, 3])
+    fair = model.get_fair_price_range()
+    assert fair["earnings_check"]["median_eps"] == 8
+    assert "concentrated" in fair["earnings_check"]["flags"]
+    component = model.calculate_health_score()["components"]["valuation"]
+    assert component["basis"] == "trailing_eps" and component["eps_used"] == 6
+    assert component["pe_used"] == 20
+
+
+def test_loss_year_needs_a_positive_comparable_earnings_baseline():
+    recovered = _valuation_fixture([-1] * 4 + [1] * 4 + [2] * 4)
+    component = recovered.calculate_health_score()["components"]["valuation"]
+    assert component["basis"] == "median_eps" and component["eps_used"] == 4
+    losses = _valuation_fixture([-1] * 8 + [2] * 4)
+    report = losses.full_analysis()
+    assert report["valuation_status"] == "available"
+    component = report["health_score"]["components"]["valuation"]
+    assert component["score"] is None and component["reason"] == "no_positive_baseline"
+    assert "跨年" in component["note"]
+
+
+def test_recent_eps_with_no_valid_market_price_is_distinct_from_short_history():
+    quarters = [_eps(2025, q) for q in (1, 2, 3, 4)]
+    model = ValuationAnalyzer("TEST", quarters, {}, [], {}, {})
+    result = model.full_analysis()
+    component = result["health_score"]["components"]["valuation"]
+    assert result["valuation_status"] == component["reason"] == "missing_price"
+    assert component["score"] is None and "股價" in component["note"]
+
+
+def test_unusable_valuation_never_adds_weight_or_a_neutral_score():
+    for reason, model in (
+        ("source_stale", _valuation_fixture([1] * 12, _price_stale=True)),
+        ("nonpositive", _valuation_fixture([1] * 8 + [0] * 4)),
+        ("missing", _valuation_fixture([])),
+    ):
+        report = model.full_analysis()
+        component = report["health_score"]["components"]["valuation"]
+        assert report["valuation_status"] == component["reason"] == reason
+        assert component["status"] == "unavailable" and component["score"] is None
+        assert component["note"] and component["note_en"]
+        assert report["health_score"]["coverage"] < 0.7

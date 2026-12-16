@@ -1,7 +1,7 @@
-const CACHE_NAME = "tw-stock-v27";
+const CACHE_NAME = "tw-stock-v28";
 const SHELL = [
-  "/static/css/app.css?v=22",
-  "/static/js/app.js?v=22",
+  "/static/css/app.css?v=23",
+  "/static/js/app.js?v=23",
   "/static/js/beginner.js",
   "/static/js/api.js",
   "/static/js/dom.js",
