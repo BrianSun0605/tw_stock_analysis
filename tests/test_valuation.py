@@ -94,7 +94,7 @@ def test_overall_rating_does_not_fill_missing_models_with_neutral_scores():
         }
     )
     analyzer.price_data["3m"] = {"df": analyzer.price_data["1y"]["df"]}
-    assert analyzer.calculate_health_score()["total_score"] is not None
+    assert "total_score" not in analyzer.calculate_health_score()
     rating = analyzer.calculate_overall_rating()
     assert rating["score"] is None
     assert rating["rating"] == "N/A"
@@ -114,14 +114,13 @@ def test_health_score_is_unavailable_when_cash_balance_is_not_cash_flow():
     assert health["coverage"] == 0.48
     analyzer.price_info["operatingCashflow"] = 0
     assert analyzer.calculate_health_score()["coverage"] == 0.53
-    assert health["total_score"] is None
-    assert health["level"] == "資料不足"
+    assert "total_score" not in health and "level" not in health
 
 
-def test_analysis_text_reports_missing_score_without_none_literal():
+def test_analysis_text_reports_coverage_without_a_total():
     text = _analyzer().generate_analysis_text()
-    assert "資料不足" in text
-    assert "None 分" not in text
+    assert "七維度資料覆蓋率" in text
+    assert "健康評分" not in text
 
 
 def test_full_analysis_exposes_altman_status():
@@ -175,7 +174,7 @@ def _valuation_fixture(earnings, **info):
     )
 
 
-def test_sustained_growth_keeps_valuation_and_contributes_to_weighted_total():
+def test_sustained_growth_keeps_valuation_without_a_weighted_total():
     model = _valuation_fixture([1] * 4 + [2] * 4 + [4] * 4)
     report = model.full_analysis()
     fair = report["fair_price_range"]
@@ -186,12 +185,13 @@ def test_sustained_growth_keeps_valuation_and_contributes_to_weighted_total():
     assert component["basis"] == "trailing_eps" and component["eps_used"] == 16
     assert component["pe_used"] == 7.5 and component["pe_p50"] == 10
     assert component["score"] == 61.2
-    assert score["coverage"] == 0.8 and score["total_score"] is not None
+    assert score["coverage"] == 0.8 and "total_score" not in score
     # Changing the spot price affects only the valuation component in this fixture.
     doubled = _valuation_fixture([1] * 4 + [2] * 4 + [4] * 4, currentPrice=240)
     higher = doubled.calculate_health_score()
     assert higher["coverage"] == score["coverage"]
-    assert abs((score["total_score"] - higher["total_score"]) - (61.25 - 37.5) * 0.2 / 0.8) < 0.11
+    assert higher["components"]["valuation"]["score"] == 37.5
+    assert "level" not in higher and "total_score" not in higher
 
 
 def test_older_high_eps_cannot_boost_a_declining_company():

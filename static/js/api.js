@@ -29,10 +29,11 @@ export async function getTask(taskId) {
   return parseResponse(response);
 }
 
-export async function requestReport(taskId) {
+export async function requestReport(taskId, language) {
   const response = await fetch(`/task/${encodeURIComponent(taskId)}/report`, {
     method: "POST",
-    headers: { Accept: "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ language }),
   });
   return parseResponse(response);
 }
@@ -61,7 +62,7 @@ export function streamAnalysis(taskId, handlers, after = 0) {
       if (message.type === "report") handlers.report?.(message);
       if (message.type === "done") {
         terminal = true;
-        handlers.done?.(message.filename);
+        handlers.done?.(message.filename, message.reports);
         source.close();
       }
       if (message.type === "error") {

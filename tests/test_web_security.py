@@ -90,3 +90,22 @@ def test_search_exposes_official_product_type():
     result = response.get_json()[0]
     assert result["stock_id"] == "020029"
     assert result["asset_type"] == "etn"
+
+
+def test_offline_navigation_has_a_public_shell_without_tokens_or_user_data():
+    client = create_app(testing=True).test_client()
+    worker = client.get("/service-worker.js")
+    assert worker.status_code == 200
+    assert "javascript" in worker.content_type
+    home = client.get("/")
+    assert b"shutdown-token" in home.data
+    assert home.headers["Cache-Control"] == "no-store"
+    classroom = client.get("/static/offline.html")
+    assert classroom.status_code == 200
+    assert b"shutdown-token" not in classroom.data
+    assert b"learningDialog" in classroom.data
+    assert b"offline.js" in classroom.data
+    directory = client.get("/offline/securities.json").json
+    assert set(directory) == {"updated_at", "source", "securities"}
+    assert all(len(row) == 4 for row in directory["securities"])
+    assert any(row[0] == "0050" for row in directory["securities"])

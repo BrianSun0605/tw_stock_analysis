@@ -60,7 +60,7 @@ function renderBeginnerGuide(data) {
   start.dataset.learningTerm = recommendation[0];
   const caution = [];
   if (etf) caution.push(label("ETF 不適用公司營收與 EPS；請改看 NAV、折溢價、費用率與追蹤指數。", "Company revenue and EPS do not apply to ETFs; use NAV, premium/discount, expense ratio, and tracking index instead."));
-  if (!etf && (!has(coverage) || Number(coverage) < .7)) caution.push(label("公司財務資料覆蓋不足 70%，不能把健康度當成完整結論。", "Company financial-data coverage is below 70%; do not treat the health score as a complete conclusion."));
+  if (!etf && (!has(coverage) || Number(coverage) < .7)) caution.push(label("資料覆蓋不足 70%，請留意缺少哪些指標。", "Data coverage is below 70%. Check which indicators are missing."));
   if (data.model_assessments?.growth?.status !== "validated") caution.push(label("模型估計與已確認資料不同；正式評級尚未通過完整驗證。", "Model estimates differ from confirmed data; formal ratings have not passed full validation."));
   if (!caution.length) caution.push(label("資料看起來較完整，但任何單一指標都不能單獨代表買賣結論。", "Data appears more complete, but no single metric is a buy/sell conclusion."));
   const firstQuestion = etf

@@ -121,7 +121,7 @@ assert.match(elements.get("kpiFairLabel").textContent, /跨年/);
 assert.match(buildSummaryCsv(concentrated, "en"), /"Median earnings scenario","61.5"/);
 renderResult(scenarios);
 assert.doesNotMatch(elements.get("kpiFairLabel").textContent, /跨年/);
-// A component can be valid even when the total is below the coverage threshold.
+// A useful component remains visible with partial coverage.
 const valuation = {
   status: "available", score: 58.8, weight: "20%", basis: "median_eps",
   eps_used: 4.795, pe_used: 16.02,
@@ -155,4 +155,17 @@ assert.match(buildSummaryCsv(shortHistory, "en"), /"Valuation score","Not scored
 assert.match(buildSummaryCsv(scored, "en"), /"P\/E used for scoring","16.02"/);
 assert.match(buildSummaryCsv(scored, "en"), /4-year median EPS/);
 assert.match(buildSummaryCsv(shortHistory, "en"), /Only 59 days/);
+const withSources = {
+  ...scored,
+  health_score: { ...scored.health_score, score: 88.7 },
+  data_provenance: { supplemental: [{
+    kind: "peer", ticker: "2303", source: "Yahoo Finance info",
+    status: "fallback", fetched_at: "2026-12-25T07:12:00Z", observed_at: "2026-12-24",
+  }] },
+};
+renderResult(withSources);
+assert.equal(elements.get("kpiHealth").textContent, "62%");
+assert.match(JSON.stringify(elements.get("dataSourceList")), /2026-12-25T07:12:00Z/);
+assert.doesNotMatch(buildSummaryCsv(withSources), /88\.7/);
+assert.match(buildSummaryCsv(withSources, "en"), /Peer info 2303 retrieved/);
 console.log("Browser contracts passed");

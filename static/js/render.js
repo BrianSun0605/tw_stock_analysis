@@ -113,7 +113,7 @@ function renderQualityBanner(data) {
   }
   if (!present(coverage) || Number(coverage) < .7) {
     banner.className = "quality-banner warning";
-    banner.textContent = L(`可用資料不足 70%，綜合分數不應作為判斷依據。股票清單：${mapping}。`, `Available data is below 70%; do not use the composite score as a conclusion. Security master: ${mapping}.`);
+    banner.textContent = L(`部分維度缺少資料，請查看各項說明。股票清單：${mapping}。`, `Some dimensions lack data. See individual notes. Security master: ${mapping}.`);
   } else {
     banner.className = "quality-banner";
     banner.textContent = L(`本次健康度資料覆蓋率 ${percentDecimal(coverage, 0)}；缺漏維度已標示為「資料不足」，未以零分代替。股票清單：${mapping}。`, `Health-data coverage is ${percentDecimal(coverage, 0)}; missing dimensions are marked as insufficient data, not treated as zero. Security master: ${mapping}.`);
@@ -153,8 +153,8 @@ function renderKpis(data) {
     setText("kpiFairBasis", L(`${check.years} 年 EPS 中位數 × P50`, `${check.years}y median EPS × P50`));
   }
   setText("kpiFair", money(normalized ? check.median_price : fair.fair));
-  setText("kpiHealth", present(health.score) ? `${number(health.score, 1)} / 100` : "資料不足");
-  setText("kpiHealthLevel", health.level || "資料覆蓋門檻 70%");
+  setText("kpiHealth", percentDecimal(health.coverage, 0));
+  setText("kpiHealthLevel", L("各項獨立呈現", "Independent dimensions"));
   setText("kpiYield", percentPoint(dividend.yield));
   setText("kpiYieldBasis", dividend.last_completed_year ? L(`${dividend.last_completed_year} 完整年度`, `${dividend.last_completed_year} full year`) : "最近完整年度");
   setText("kpiRevenue", percentPoint(data.revenue?.latest_yoy));
@@ -199,7 +199,7 @@ function applyAssetLayout(data) {
     setText("kpiPeBasis", L("參考價 ÷ 近四季 EPS", "Price ÷ trailing EPS"));
     setText("kpiFairLabel", L("中位數情境", "Median scenario"));
     setText("kpiFairBasis", L("近四季 EPS × 歷史 P50", "Trailing EPS × P50 P/E"));
-    setText("kpiHealthLabel", "健康度");
+    setText("kpiHealthLabel", L("七維度資料覆蓋率", "Health data coverage"));
     setText("kpiYieldLabel", "股利殖利率");
     setText("kpiRevenueLabel", "近月營收 YoY");
     setText("kpiEpsLabel", "最新季 EPS");
@@ -324,7 +324,7 @@ function renderHealth(data) {
       ? node("progress", { className: "score-track", max: "100", value: Math.max(0, Math.min(100, Number(item.score))), "aria-label": L(`${label}分數`, `${label} score`) })
       : node("span", { className: "score-track", "aria-hidden": "true" });
     return node("div", { className: `score-row${available ? "" : " unavailable"}` }, [
-      node("div", { className: "score-label" }, [label, node("small", { text: L(`權重 ${item?.weight || "—"}`, `Weight ${item?.weight || "—"}`) })]),
+      node("div", { className: "score-label" }, [label, node("small", { text: L(`覆蓋權重 ${item?.weight || "—"}`, `Coverage weight ${item?.weight || "—"}`) })]),
       track,
       node("div", { className: "score-value", text: value }),
       detail ? node("small", { className: "score-detail", text: detail }) : null,
@@ -615,12 +615,12 @@ function renderCharts(data) {
 function renderSources(data) {
   const quality = data.data_quality || {};
   const provenance = data.data_provenance || {};
-  const statusName = { official: "官方", stale: "官方舊資料", fallback: "備援", derived: "推算" };
+  const statusName = { official: "官方", stale: "官方舊資料", fallback: "備援", derived: "推算", unavailable: L("未取得", "Unavailable") };
   const sourceDetail = (item) => {
     if (!item) return node("span", { text: "未取得" });
     const details = [
       item.observed_at ? L(`資料期間：${item.observed_at}`, `Period: ${item.observed_at}`) : "資料期間：未提供",
-      item.unit ? L(`單位：${item.unit}`, `Unit: ${item.unit}`) : "單位：未提供",
+      item.kind ? "" : item.unit ? L(`單位：${item.unit}`, `Unit: ${item.unit}`) : "單位：未提供",
       item.fetched_at ? L(`抓取時間：${item.fetched_at}`, `Retrieved: ${item.fetched_at}`) : "抓取時間：未提供",
       item.note || "",
     ].filter(Boolean).join("｜");
@@ -635,6 +635,21 @@ function renderSources(data) {
     ["新聞分類", data.sentiment_method === "headline_context_v2" ? L("標題語境規則", "Headline context rules") : t("未執行")],
     ["參考價", sourceDetail(provenance.current_price)],
   ];
+  const names = {
+    dividend: L("股利紀錄", "Dividend history"),
+    calendar: L("行事曆事件", "Calendar events"),
+    peer: L("同業欄位", "Peer info"),
+  };
+  for (const item of provenance.supplemental || []) {
+    const label = [names[item.kind], item.ticker].filter(Boolean).join(" ");
+    const target = item.kind === "peer" && item.ticker === data.stock?.stock_id;
+    const note = target
+      ? L("本檔股價請見參考價來源。", "For this security’s price see Reference price.")
+      : item.kind === "calendar"
+        ? L("事件日見行事曆，歷史配息月份取自股利紀錄。", "Event dates are in the calendar. Distribution months come from dividend history.")
+        : "";
+    entries.push([label, sourceDetail({ ...item, note })]);
+  }
   if (!data.is_etf && data.stock?.asset_type !== "etf") {
     entries.push(
       ["健康度覆蓋", percentDecimal(quality.health_coverage, 0)],

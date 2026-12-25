@@ -32,6 +32,7 @@ let searchTimer = null;
 let recoveryTimer = null;
 let terminalHandled = false;
 let lastEventId = 0;
+let reports = {};
 
 function toast(message) {
   const element = byId("toast");
@@ -93,6 +94,11 @@ function resetWorkflow() {
   byId("reportProgressBar").value = 0;
   byId("reportProgressCounter").textContent = "0 / 0";
   byId("connectionNotice").hidden = true;
+  reports = {};
+  byId("pdfLanguage").value = getLocale();
+  byId("pdfLanguage").hidden = true;
+  byId("downloadPdf").hidden = true;
+  byId("downloadEnglishPdf").hidden = true;
   byId("progressDownloadPdf").hidden = true;
   byId("generatePdf").hidden = true;
   byId("generatePdf").disabled = false;
@@ -115,8 +121,8 @@ function hideSuggestions() {
 function chooseSuggestion(index) {
   const item = suggestions[index];
   if (!item) return;
-  byId("stockQuery").value = `${item.stock_id} ${item.name}`;
-  hideSuggestions();
+  byId("stockQuery").value = item.stock_id + " " + item.name;
+  analyze(item.stock_id);
 }
 
 function drawSuggestions(items) {
@@ -127,19 +133,22 @@ function drawSuggestions(items) {
     id: `suggestion-${index}`, role: "option", "aria-selected": "false", tabindex: "-1",
   }, [node("strong", { text: item.stock_id }), node("span", { text: item.name }), node("small", { text: [item.market, assetTypeNames[item.asset_type], item.industry].filter(Boolean).join(" · ") })])));
   for (const [index, element] of [...list.children].entries()) {
-    element.addEventListener("pointerdown", (event) => { event.preventDefault(); chooseSuggestion(index); });
+    element.addEventListener("mousedown", event => event.preventDefault());
+    element.addEventListener("click", () => chooseSuggestion(index));
   }
   list.hidden = items.length === 0;
   byId("stockQuery").setAttribute("aria-expanded", items.length ? "true" : "false");
 }
 
 async function updateSuggestions() {
+  if (byId("stockQuery").disabled) return;
   const query = byId("stockQuery").value.trim();
   if (query.length < 1) return hideSuggestions();
   searchController?.abort();
   searchController = new AbortController();
   try {
-    drawSuggestions(await searchStocks(query, searchController.signal));
+    const items = await searchStocks(query, searchController.signal);
+    if (byId("stockQuery").value.trim() === query && !byId("stockQuery").disabled) drawSuggestions(items);
   } catch (error) {
     if (error.name !== "AbortError") hideSuggestions();
   }
@@ -245,14 +254,25 @@ function handleReportProgress(report) {
   });
 }
 
-function setDownload(filename) {
-  byId("generatePdf").hidden = true;
-  byId("downloadPdf").hidden = true;
-  for (const id of ["progressDownloadPdf"]) {
-    const link = byId(id);
-    link.href = `/download/${encodeURIComponent(filename)}`;
-    link.hidden = false;
+function updateReportControls(latest = null) {
+  const picker = byId("pdfLanguage");
+  const remaining = [];
+  for (const option of picker.options) {
+    const filename = reports[option.value];
+    const link = byId(option.value === "en" ? "downloadEnglishPdf" : "downloadPdf");
+    link.hidden = !filename;
+    option.disabled = Boolean(filename);
+    if (filename) link.href = "/download/" + encodeURIComponent(filename);
+    else remaining.push(option.value);
   }
+  if (remaining.length === 1) picker.value = remaining[0];
+  picker.hidden = !resultRendered || !remaining.length;
+  picker.disabled = false;
+  byId("generatePdf").hidden = picker.hidden;
+  byId("generatePdf").disabled = false;
+  const link = byId("progressDownloadPdf");
+  link.hidden = !latest;
+  if (latest) link.href = "/download/" + encodeURIComponent(latest);
 }
 
 function clearActiveTask() {
@@ -262,7 +282,7 @@ function clearActiveTask() {
   activeTaskId = null;
 }
 
-function handleDone(filename) {
+function handleDone(filename, completed = reports) {
   if (terminalHandled) return;
   terminalHandled = true;
   activeStream?.close();
@@ -280,12 +300,11 @@ function handleDone(filename) {
   byId("retryAnalysis").hidden = true;
   byId("analyzeAnother").hidden = false;
   byId("viewResults").hidden = !resultRendered;
-  byId("generatePdf").hidden = Boolean(filename) || !resultRendered;
-  byId("generatePdf").disabled = false;
-  if (filename) setDownload(filename);
+  reports = completed;
+  updateReportControls(filename);
   setWorkflow("complete", {
     title: filename ? "分析與 PDF 報告已完成" : "分析已完成",
-    detail: filename ? "PDF 報告已完成，可立即下載。" : "需要報告時，請按「產生並下載 PDF」。",
+    detail: filename ? "PDF 報告已完成，可立即下載。" : "選擇語言後即可產生 PDF。",
     badge: "已完成",
     tone: "success",
   });
@@ -296,8 +315,7 @@ function handleDone(filename) {
       filename ? `已儲存 ${filename}，可立即下載` : "PDF 尚未產生，可按需建立",
     );
   }
-  if (filename) clearActiveTask();
-  document.title = filename ? "報告已完成｜台股研究室" : "分析已完成｜台股研究室";
+  document.title = filename ? "報告已完成｜台股投資研究室" : "分析已完成｜台股投資研究室";
   toast(filename ? "PDF 報告已完成，可立即下載。" : "分析已完成；需要時可產生 PDF。" );
 }
 
@@ -308,8 +326,7 @@ function handleReportFailure(message) {
   setBusy(false);
   byId("cancelTask").hidden = true;
   byId("cancelTask").disabled = false;
-  byId("generatePdf").hidden = !resultRendered;
-  byId("generatePdf").disabled = false;
+  updateReportControls();
   byId("reportProgress").hidden = false;
   byId("reportProgressTitle").textContent = "PDF 報告產生失敗";
   byId("reportProgressText").textContent = message || "請稍後重試。";
@@ -412,6 +429,7 @@ async function recoverTask(taskId) {
   const snapshot = await getTask(taskId);
   if (taskId !== activeTaskId || terminalHandled || snapshot.last_event_id < lastEventId) return;
   lastEventId = Math.max(lastEventId, snapshot.last_event_id || 0);
+  reports = snapshot.reports || {};
   if (snapshot.preview && !resultRendered) handlePreview(snapshot.preview, { scroll: false });
   if (snapshot.stage) updateProgress(snapshot.message || `[${snapshot.stage}/${snapshot.stage_total || 5}] 正在恢復分析`);
   if (snapshot.report?.total) handleReportProgress(snapshot.report);
@@ -434,6 +452,8 @@ async function analyze(query) {
   activeTaskId = null;
   lastEventId = 0;
   lastQuery = value;
+  window.clearTimeout(searchTimer);
+  searchController?.abort();
   hideSuggestions();
   resetWorkflow();
   setBusy(true, "正在建立任務…");
@@ -441,7 +461,7 @@ async function analyze(query) {
   byId("resultView").hidden = true;
   byId("downloadPdf").hidden = true;
   byId("exportCsv").disabled = true;
-  document.title = "分析進行中｜台股研究室";
+  document.title = "分析進行中｜台股投資研究室";
   setWorkflow("running", {
     title: "正在建立分析任務",
     detail: "接下來會完成五個分析步驟，結果會在 PDF 之前顯示。",
@@ -461,7 +481,11 @@ async function analyze(query) {
 async function generatePdf() {
   if (!activeTaskId || !currentResult) return toast("請先完成一份分析。" );
   const button = byId("generatePdf");
+  const picker = byId("pdfLanguage");
+  if (button.disabled || reports[picker.value]) return;
   button.disabled = true;
+  picker.disabled = true;
+  byId("progressDownloadPdf").hidden = true;
   byId("cancelTask").hidden = false;
   byId("cancelTask").disabled = false;
   terminalHandled = false;
@@ -474,7 +498,7 @@ async function generatePdf() {
   setResultStatus("reporting", "分析結果已完成", "正在產生 PDF 報告");
   try {
     const taskId = activeTaskId;
-    await requestReport(taskId);
+    await requestReport(taskId, picker.value);
     if (taskId !== activeTaskId || terminalHandled) return;
     connectToTask(activeTaskId, lastEventId);
   } catch (error) {
@@ -558,16 +582,26 @@ try {
   sessionStorage.removeItem(ACTIVE_TASK_KEY);
 }
 
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", async () => {
-    try {
-      const registration = await navigator.serviceWorker.register("/static/service-worker.js", { updateViaCache: "none" });
-      await registration.update();
-    } catch {
-      // Offline support is optional; analysis remains available without it.
-    }
-  });
+async function prepareOffline() {
+  const status = byId("offlineStatus");
+  if (!("serviceWorker" in navigator)) {
+    status.textContent = t("此連線無法提供離線功能，請使用 HTTPS 或本機網址。");
+    return;
+  }
+  try {
+    const registration = await navigator.serviceWorker.register("/service-worker.js", {
+      scope: "/", updateViaCache: "none",
+    });
+    await navigator.serviceWorker.ready;
+    if (!registration.active) return;
+    status.textContent = t("離線小教室與證券清單已就緒");
+    // Refresh the public directory on return visits without delaying analysis.
+    if (navigator.serviceWorker.controller) fetch("/offline/securities.json").catch(() => {});
+  } catch {
+    status.textContent = t("離線功能尚未就緒，請連線後重新載入。");
+  }
 }
+window.addEventListener("load", prepareOffline);
 
 const chartDialog = byId("chartDialog");
 byId("chartGrid").addEventListener("click", (event) => {

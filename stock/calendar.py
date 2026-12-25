@@ -35,6 +35,8 @@ def get_calendar_events(
 
             snapshot = MarketDataSnapshot(stock_id, market)
         info = snapshot.info()
+        result["source"] = "Yahoo Finance info"
+        result["fetched_at"] = getattr(snapshot, "info_fetched_at", None)
         result["ex_dividend"] = _timestamp_to_taipei_date(info.get("exDividendDate"))
         earnings_date = _timestamp_to_taipei_date(info.get("earningsTimestamp"))
         if earnings_date:

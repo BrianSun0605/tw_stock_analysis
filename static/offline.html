@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123047">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/picture/icon/app-icon.svg">
+  <link rel="stylesheet" href="/static/css/app.css?v=24">
+  <title>台股投資研究室｜TW Stock Lab</title>
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">跳至主要內容</a>
+  <header class="app-header">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="台股投資研究室首頁">
+        <img src="/picture/icon/app-icon.svg" alt="" width="36" height="36">
+        <span><strong>台股投資研究室</strong><small>資料驅動的研究輔助工具</small></span>
+      </a>
+      <div class="header-actions">
+        <label class="language-switch" for="languageSelect"><span>Language</span><select id="languageSelect" aria-label="Display language"><option value="zh-TW">繁中</option><option value="en">English</option></select></label>
+      </div>
+    </div>
+  </header>
+  <main id="mainContent" class="offline-home">
+    <section class="panel">
+      <p class="eyebrow">TW STOCK LAB · OFFLINE</p>
+      <h1>目前使用離線版</h1>
+      <p>可以學習、複習錯題與查詢證券。新分析和報表需要連線。</p>
+      <div class="lesson-actions">
+        <button id="openLearning" class="button primary" type="button">投資小教室 <span id="learningProgressLabel"></span></button>
+        <a class="button secondary" href="/">重新連線</a>
+      </div>
+    </section>
+    <section class="panel">
+      <label for="lookup">搜尋已儲存的證券清單</label>
+      <input id="lookup" type="search" maxlength="64" placeholder="0050、2330" autocomplete="off">
+      <small id="snapshotDate" role="status"></small>
+      <ul id="matches" aria-live="polite"></ul>
+    </section>
+  </main>
+  <dialog id="learningDialog" class="learning-dialog" aria-labelledby="learningDialogTitle">
+    <div class="learning-dialog-header"><div><p class="eyebrow">INVESTMENT LEARNING</p><h2 id="learningDialogTitle">投資小教室</h2></div><button id="closeLearning" class="icon-button" type="button" aria-label="關閉投資小教室">×</button></div>
+    <div id="learningDialogContent"></div>
+  </dialog>
+  <script type="module" src="/static/js/offline.js"></script>
+</body>
+</html>

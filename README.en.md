@@ -1,4 +1,4 @@
-# Taiwan Stock Research
+# TW Stock Lab
 
 This is a Taiwan-stock research tool that can run on your own computer or be deployed as a public demo website. It organizes official public data, clearly labelled Yahoo/FinMind fallback data, valuation scenarios, financial-risk signals, and news indexes, and lets users download PDFs themselves.
 
@@ -68,7 +68,7 @@ python main.py 2330
 
 1. Search for a stock code or name and start analysis.
 2. When the five analysis stages finish, the web page shows the result immediately.
-3. Press “Generate PDF” only when you need a PDF; download becomes available when it is complete.
+3. Select the PDF language and press “Generate PDF”. One analysis supports both Chinese and English reports with localized charts. Request the second language within 10 minutes of the first report and save both downloads.
 4. Analysis can be cancelled. After refreshing the page, non-expired task status can be restored.
 5. Only one analysis or PDF job runs at a time, and a single job is limited to 180 seconds.
 
@@ -99,6 +99,12 @@ Main source-code locations:
 - `stock/official_financials.py`
 - `stock/mops_history.py`
 - `services/market_snapshot.py`
+
+## Offline use
+
+Open the home page once over HTTPS or localhost and wait for the offline readiness message. Reopen the same address in the same browser to study, review mistakes or search the saved directory without a connection. First use and cache eviction require a connection. The offline cache holds public resources only. Learning progress stays in browser storage. New analyses and PDFs require the backend.
+
+The seven dimensions are shown individually. Weights describe input coverage only. The sources panel provides retrieval details for dividends, calendar events and peers.
 
 ## PDFs, Cache, and Local Data
 

@@ -1,6 +1,7 @@
 import base64
 import os
 import re
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass
@@ -13,6 +14,9 @@ from models.safety_model import assess_company_safety, assess_etf_structure
 from report.generator import PDFReport
 from stock.calendar import get_calendar_events
 from stock.data import (
+    _plot_eps_chart,
+    _plot_price_chart,
+    _plot_revenue_chart,
     get_basic_stock_info,
     get_eps_data,
     get_price_data,
@@ -61,6 +65,7 @@ class AnalysisResult:
     output_path: Optional[str]
     valuation: Dict[str, Any]
     report_context: Dict[str, Any]
+    chart_language: str = "zh-TW"
 
 
 def _image_data_url(path: Optional[str]) -> Optional[str]:
@@ -159,6 +164,26 @@ def _build_preview(
             "status": "fallback",
             "note": "Yahoo 未提供此欄位的獨立觀測日期；日期以本次分析快照標示。",
         }
+    # Keep the original retrieval times, including on cached dividends and peers.
+    # The price of the selected company is documented separately from Yahoo info.
+    references = []
+    if dividend_data.get("has_dividend"):
+        references.append(("dividend", "", dividend_data))
+    if calendar_events.get("ex_dividend") or calendar_events.get("earnings"):
+        references.append(("calendar", "", calendar_events))
+    for peer in peers_data or []:
+        references.append(("peer", peer.get("stock_id", ""), peer))
+    supplemental = [
+        {
+            "kind": kind,
+            "ticker": ticker,
+            "source": record.get("source"),
+            "fetched_at": record.get("fetched_at"),
+            "observed_at": record.get("observed_at"),
+            "status": "fallback" if record.get("source") else "unavailable",
+        }
+        for kind, ticker, record in references
+    ]
     preview = {
         "is_etf": bool(valuation.get("is_etf")),
         "stock": {
@@ -233,8 +258,6 @@ def _build_preview(
         if fair
         else None,
         "health_score": {
-            "score": health.get("total_score"),
-            "level": health.get("level"),
             "coverage": health.get("coverage"),
             "components": health.get("components", {}),
         }
@@ -341,6 +364,7 @@ def _build_preview(
             "official_financial_note": (financial_snapshot or {}).get("note"),
         },
         "data_provenance": {
+            "supplemental": supplemental,
             "current_price": {
                 "value": basic_info.get("current_price"),
                 "source": price_info.get("_price_source", "Yahoo Finance"),
@@ -599,6 +623,7 @@ def analyze(
             **price_info,
             **basic_info,
             "dividendYield": price_info.get("dividendYield"),
+            "_info_fetched_at": getattr(snapshot, "info_fetched_at", None),
         },
     )
 
@@ -640,6 +665,7 @@ def analyze(
         "valuation_analysis": valuation,
         "dividend_data": dividend_data,
         "peers_data": peers_data,
+        "supplemental_sources": preview["data_provenance"]["supplemental"],
         "financial_snapshot": financial_snapshot,
         "model_assessments": model_assessments,
     }
@@ -663,6 +689,7 @@ def analyze(
         output_path=output_path,
         valuation=valuation,
         report_context=report_context,
+        chart_language=language,
     )
 
 
@@ -683,8 +710,34 @@ def generate_report(
         if progress_callback:
             progress_callback(current, total, section)
 
-    return PDFReport(
-        **result.report_context,
-        progress_callback=guarded_progress,
-        language=language,
-    ).generate()
+    context = result.report_context.copy()
+    language = "en" if language == "en" else "zh-TW"
+    with tempfile.TemporaryDirectory(prefix="twstock-pdf-") as directory:
+        if language != result.chart_language:
+            # Render translated charts from the same observations, without touching
+            # the original preview or fetching a new market snapshot.
+            ticker = result.stock_info["stock_id"]
+            options = {"artifact_dir": directory, "language": language}
+            prices = {}
+            for period, series in context["price_data"].items():
+                _checkpoint(cancel_event, deadline)
+                translated = series.copy()
+                if series.get("chart"):
+                    translated["chart"] = _plot_price_chart(
+                        series["df"], ticker, period, **options
+                    )
+                translated.pop("charts", None)
+                prices[period] = translated
+            context["price_data"] = prices
+            for kind, plot in (("revenue", _plot_revenue_chart), ("eps", _plot_eps_chart)):
+                _checkpoint(cancel_event, deadline)
+                if context.get(f"{kind}_chart"):
+                    context[f"{kind}_chart"] = plot(
+                        context[f"{kind}_data"], ticker, **options
+                    )
+        _checkpoint(cancel_event, deadline)
+        return PDFReport(
+            **context,
+            progress_callback=guarded_progress,
+            language=language,
+        ).generate()

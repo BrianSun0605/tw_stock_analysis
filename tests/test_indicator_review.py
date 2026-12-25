@@ -196,6 +196,9 @@ def test_missing_dividend_year_never_reuses_older_payments(monkeypatch):
     monkeypatch.setattr(dividend, "cache_get", lambda *a, **kw: None)
     monkeypatch.setattr(dividend, "cache_set", lambda *a, **kw: None)
     result = dividend.get_dividend_data("TEST", snapshot=snapshot)
+    assert result["source"] == "Yahoo Finance history"
+    assert result["observed_at"] == dates[-1]
+    assert datetime.fromisoformat(result["fetched_at"]).tzinfo is not None
     assert result["avg_yield_3y"] == 3.33
     assert result["latest_yield"] == 5
     frame.iloc[-1, 1] = 0

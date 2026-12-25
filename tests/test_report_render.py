@@ -321,6 +321,8 @@ def test_english_dynamic_analysis_text_and_risk_signals_do_not_leak_chinese():
     }
 
     narrative = report._english_analysis_narrative(value)
+    assert "45.7" not in narrative
+    assert "100%" in narrative
     warning_text = "\n".join(
         " ".join(
             [
@@ -564,3 +566,42 @@ def test_english_etf_pdf_percentage_and_missing_dividend_values():
     values = [call.args[2] for call in report.pdf.cell.call_args_list]
     assert "+0.40%" in values and "0.400%" in values and "0.00%" in values
     assert "Unavailable" in values and "None" not in values
+
+
+def test_pdf_switch_redraws_all_charts_without_changing_analysis(monkeypatch):
+    from services import analysis
+
+    series = {"df": object(), "chart": "price-zh", "charts": {"full": "price-zh"}}
+    context = {
+        "stock_info": {"stock_id": "0050"},
+        "price_data": {"1y": series},
+        "revenue_chart": "revenue-zh",
+        "revenue_data": [{"month": 1}],
+        "eps_chart": "eps-zh",
+        "eps_data": [{"quarter": 1}],
+    }
+    result = analysis.AnalysisResult(context["stock_info"], {}, None, {}, context)
+    plots = []
+
+    def plot(data, ticker, *args, artifact_dir, language):
+        assert ticker == "0050" and language == "en"
+        assert Path(artifact_dir).is_dir()
+        plots.append(data)
+        return "translated"
+
+    class Report:
+        def __init__(self, **kwargs):
+            assert kwargs["language"] == "en"
+            assert kwargs["price_data"]["1y"]["chart"] == "translated"
+            assert kwargs["revenue_chart"] == kwargs["eps_chart"] == "translated"
+
+        def generate(self):
+            return "en.pdf"
+
+    monkeypatch.setattr(analysis, "PDFReport", Report)
+    for name in ("_plot_price_chart", "_plot_eps_chart", "_plot_revenue_chart"):
+        monkeypatch.setattr(analysis, name, plot)
+    assert analysis.generate_report(result, language="en") == "en.pdf"
+    assert plots == [series["df"], context["revenue_data"], context["eps_data"]]
+    assert context["price_data"]["1y"]["chart"] == "price-zh"
+    assert context["revenue_chart"] == "revenue-zh"

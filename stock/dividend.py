@@ -1,5 +1,5 @@
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from typing import Any, Dict, Optional
 
@@ -16,7 +16,7 @@ def get_dividend_data(
     market: Optional[str] = None,
     snapshot: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    cached = cache_get(stock_id, "dividend_v3", max_age_sec=_DIV_CACHE_TTL)
+    cached = cache_get(stock_id, "dividend_v4", max_age_sec=_DIV_CACHE_TTL)
     if cached is not None:
         return cached
     try:
@@ -124,6 +124,9 @@ def get_dividend_data(
 
         result = {
             "has_dividend": True,
+            "source": "Yahoo Finance history",
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "observed_at": history_frame.index[-1].date().isoformat(),
             "events": events,
             "history": history,
             "consecutive_years": consecutive,
@@ -135,7 +138,7 @@ def get_dividend_data(
             "avg_yield_3y": avg_yield,
             "current_price": round(float(current_price), 2) if current_price else None,
         }
-        cache_set(stock_id, "dividend_v3", result)
+        cache_set(stock_id, "dividend_v4", result)
         return result
     except YFINANCE_EXCEPTIONS as exc:
         logger.warning(

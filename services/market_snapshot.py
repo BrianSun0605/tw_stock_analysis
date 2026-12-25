@@ -22,6 +22,7 @@ class MarketDataSnapshot:
         self.market = market
         self.symbol = f"{stock_id}{_suffix(market)}"
         self.created_at = datetime.now(timezone.utc).isoformat()
+        self.info_fetched_at = None
         self._ticker = yf.Ticker(self.symbol)
         self._values: Dict[str, Any] = {}
         self._failed = set()
@@ -39,6 +40,8 @@ class MarketDataSnapshot:
                 except YFINANCE_EXCEPTIONS:
                     self._failed.add(key)
                     raise
+                if key == "info":
+                    self.info_fetched_at = datetime.now(timezone.utc).isoformat()
                 self._values[key] = value
             return value
 

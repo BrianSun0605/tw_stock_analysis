@@ -31,7 +31,7 @@ from services.analysis import (
     analyze as analyze_service,
     generate_report as generate_report_service,
 )
-from stock.normalizer import refresh_security_registry_if_due, search_stock
+from stock.normalizer import offline_directory, refresh_security_registry_if_due, search_stock
 from utils.logger import get_logger
 from storage.cleanup import cleanup_runtime_storage, remove_task_artifacts
 from version import __version__
@@ -227,8 +227,11 @@ def _task_snapshot(task_id, task):
         "report": task["report"],
         "preview": task["preview"],
         "filename": task["filename"],
+        "reports": dict(task["reports"]),
+        "report_language": task["report_language"],
         "can_generate_report": (
-            task["status"] == "ready" and task.get("analysis_result") is not None
+            task["status"] in {"ready", "completed"}
+            and task.get("analysis_result") is not None
         ),
         "error": task["error"],
         "created_at": task["created_at"],
@@ -273,6 +276,11 @@ def _publish(task_id: str, event_type: str, value=None) -> None:
         elif event_type == "done":
             filename = os.path.basename(value) if value else None
             event["filename"] = filename
+            if filename:
+                task["reports"][task["report_language"]] = filename
+                event["reports"] = dict(task["reports"])
+                if len(task["reports"]) == 2:
+                    task["analysis_result"] = None
             task["filename"] = filename
             task["status"] = "completed" if filename else "ready"
             task["message"] = (
@@ -384,7 +392,7 @@ def _run_report(task_id: str) -> None:
         result = task.get("analysis_result") if task else None
         cancel_event = task.get("cancel_event") if task else None
         deadline = task.get("deadline") if task else None
-        language = task.get("language", "zh-TW") if task else "zh-TW"
+        language = task["report_language"] if task else "zh-TW"
     if result is None:
         _publish(task_id, "report_error", "分析資料已過期，請重新分析後再產生 PDF。")
         return
@@ -399,16 +407,12 @@ def _run_report(task_id: str) -> None:
         _publish(task_id, "done", os.path.basename(output_path))
         with tasks_lock:
             task = tasks.get(task_id)
-            if task:
-                task["analysis_result"] = None
-        remove_task_artifacts(task_id)
+            finished = not task or task["analysis_result"] is None
+        if finished:
+            remove_task_artifacts(task_id)
     except AnalysisCancelled as exc:
-        _publish(task_id, "cancelled", str(exc))
-        with tasks_lock:
-            task = tasks.get(task_id)
-            if task:
-                task["analysis_result"] = None
-        remove_task_artifacts(task_id)
+        # The original analysis and any completed translation remain usable.
+        _publish(task_id, "report_error", str(exc))
     except AnalysisError as exc:
         _publish(task_id, "report_error", str(exc))
     except Exception:
@@ -563,6 +567,8 @@ def create_app(
             task = {
                 "query": query,
                 "language": language,
+                "report_language": language,
+                "reports": {},
                 "status": "queued",
                 "stage": 0,
                 "stage_total": 5,
@@ -595,14 +601,20 @@ def create_app(
 
     @app.post("/task/<task_id>/report")
     def start_report(task_id):
+        payload = request.get_json(silent=True) if request.is_json else {}
+        if not isinstance(payload, dict):
+            return jsonify({"error": "PDF 請求格式錯誤"}), 400
         _prune_tasks()
         with tasks_lock:
             task = tasks.get(task_id)
             if not task:
                 return jsonify({"error": "任務不存在或已過期"}), 404
-            if task["status"] == "completed" and task.get("filename"):
-                return jsonify({"error": "PDF 報告已經完成"}), 409
-            if task["status"] != "ready" or task.get("analysis_result") is None:
+            language = payload.get("language", task["language"])
+            if language not in ("en", "zh-TW"):
+                return jsonify({"error": "不支援的 PDF 語言"}), 400
+            if language in task["reports"]:
+                return jsonify({"error": "此語言的 PDF 已完成", "filename": task["reports"][language]}), 409
+            if task["status"] not in {"ready", "completed"} or task.get("analysis_result") is None:
                 return jsonify({"error": "目前無法產生 PDF，請等待分析完成"}), 409
             active_count = sum(
                 other["status"] in ACTIVE_TASK_STATES
@@ -611,6 +623,7 @@ def create_app(
             )
             if active_count >= MAX_TASKS:
                 return jsonify({"error": "目前有其他工作執行中，請稍後再試"}), 429
+            task["report_language"] = language
             task["status"] = "reporting"
             task["message"] = "正在產生 PDF 報告"
             task["error"] = None
@@ -744,12 +757,23 @@ def create_app(
     def healthz():
         return jsonify({"status": "ok", "version": __version__})
 
+    @app.get("/service-worker.js")
+    def service_worker():
+        # Serve from the root so an offline navigation to / can reach the classroom.
+        response = app.send_static_file("service-worker.js")
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.get("/offline/securities.json")
+    def directory_snapshot():
+        return jsonify(offline_directory())
+
     @app.get("/manifest.json")
     def manifest():
         return jsonify(
             {
-                "name": "台股投資分析工具",
-                "short_name": "台股分析",
+                "name": "台股投資研究室 TW Stock Lab",
+                "short_name": "TW Stock Lab",
                 "version": __version__,
                 "start_url": "/",
                 "display": "standalone",

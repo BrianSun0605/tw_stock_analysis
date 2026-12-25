@@ -1,7 +1,13 @@
-const CACHE_NAME = "tw-stock-v28";
+const CACHE_NAME = "tw-stock-v29";
+const CLASSROOM = "/static/offline.html";
+const DIRECTORY = "/offline/securities.json";
 const SHELL = [
-  "/static/css/app.css?v=23",
-  "/static/js/app.js?v=23",
+  CLASSROOM,
+  DIRECTORY,
+  "/static/js/offline.js",
+  "/manifest.json",
+  "/static/css/app.css?v=24",
+  "/static/js/app.js?v=24",
   "/static/js/beginner.js",
   "/static/js/api.js",
   "/static/js/dom.js",
@@ -33,24 +39,37 @@ function isDynamic(url) {
   return url.pathname === "/" || ["/analyze", "/task/", "/stream/", "/download/", "/shutdown", "/search", "/ping", "/api/"].some(path => url.pathname.startsWith(path));
 }
 
-async function networkFirst(request) {
+async function networkFirst(request, fallback) {
+  const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(request, response.clone());
+    if (!response.ok) return (await cache.match(fallback)) || response;
+    // Only the public directory changes independently of a shell version.
+    if (fallback === DIRECTORY && !response.redirected &&
+        response.headers.get("content-type")?.includes("application/json")) {
+      await cache.put(DIRECTORY, response.clone()).catch(() => {});
     }
     return response;
   } catch {
-    const cached = await caches.match(request);
-    if (cached) return cached;
-    throw new Error("offline resource unavailable");
+    return (await cache.match(fallback)) || Response.error();
   }
+}
+
+async function staticResource(request) {
+  const cache = await caches.open(CACHE_NAME);
+  return (await cache.match(request)) || fetch(request);
 }
 
 self.addEventListener("fetch", event => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== self.location.origin || isDynamic(url)) return;
-  event.respondWith(networkFirst(request));
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (request.mode === "navigate" && url.pathname === "/") {
+    // The live page may contain a desktop shutdown token. Never cache it.
+    event.respondWith(networkFirst(request, CLASSROOM));
+    return;
+  }
+  const path = url.pathname + url.search;
+  if (isDynamic(url) || !SHELL.includes(path)) return;
+  event.respondWith(path === DIRECTORY ? networkFirst(request, DIRECTORY) : staticResource(request));
 });

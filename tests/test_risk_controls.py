@@ -169,7 +169,7 @@ def test_concentrated_earnings_use_same_quarter_median_for_health_only():
     assert component["basis"] == "median_eps" and component["eps_used"] == 4
     assert component["pe_used"] == 15 and component["score"] == 50
     assert fp["current_pe"] == 4.62 and fp["fair"] == 195
-    assert report["health_score"]["total_score"] is None
+    assert "total_score" not in report["health_score"]
     assert "未列入健康度" not in report["analysis_text"]
     assert any(w["type"] == "獲利波動" for w in report["risk_warnings"])
 

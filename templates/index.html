@@ -7,16 +7,16 @@
   {% if local_shutdown_enabled %}<meta name="shutdown-token" content="{{ shutdown_token }}">{% endif %}
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/picture/icon/app-icon.svg">
-  <link rel="stylesheet" href="/static/css/app.css?v=23">
-  <title>台股研究室｜投資分析工具</title>
+  <link rel="stylesheet" href="/static/css/app.css?v=24">
+  <title>台股投資研究室｜TW Stock Lab</title>
 </head>
 <body>
   <a class="skip-link" href="#mainContent">跳至主要內容</a>
   <header class="app-header">
     <div class="header-inner">
-      <a class="brand" href="/" aria-label="台股研究室首頁">
+      <a class="brand" href="/" aria-label="台股投資研究室首頁">
         <img src="/picture/icon/app-icon.svg" alt="" width="36" height="36">
-        <span><strong>台股研究室</strong><small>資料驅動的研究輔助工具</small></span>
+        <span><strong>台股投資研究室</strong><small>資料驅動的研究輔助工具</small></span>
       </a>
       <div class="header-actions">
         <label class="language-switch" for="languageSelect"><span>Language</span><select id="languageSelect" aria-label="Display language"><option value="zh-TW">繁中</option><option value="en">English</option></select></label>
@@ -105,6 +105,7 @@
         <button type="button" data-query="2882">2882 國泰金</button>
       </div>
       <button id="openLearningFromEmpty" class="button secondary learning-launch" type="button">投資小教室：完整投資學程</button>
+      <small id="offlineStatus" role="status"></small>
     </section>
 
     <section id="resultView" class="results" tabindex="-1" hidden aria-labelledby="stockName">
@@ -137,8 +138,13 @@
             <strong id="resultStatusTitle">分析結果已完成</strong>
             <small id="resultStatusText">PDF 尚未產生</small>
           </div>
-          <button id="generatePdf" class="button primary" type="button" hidden>產生並下載 PDF</button>
-          <a id="downloadPdf" class="button primary" href="#" hidden>下載 PDF 報告</a>
+          <button id="generatePdf" class="button primary" type="button" hidden>產生 PDF</button>
+          <select class="pdf-language" id="pdfLanguage" aria-label="PDF 語言 / PDF language" hidden>
+            <option value="zh-TW">PDF · 繁體中文</option>
+            <option value="en">PDF · English</option>
+          </select>
+          <a id="downloadPdf" class="button primary" href="#" hidden>下載中文 PDF</a>
+          <a id="downloadEnglishPdf" class="button primary" href="#" hidden>下載英文 PDF</a>
           <button id="exportCsv" class="button secondary" type="button" disabled>匯出摘要 CSV</button>
           <button id="openLearning" class="button secondary" type="button">投資小教室 <span id="learningProgressLabel">0 / 260</span></button>
         </div>
@@ -197,7 +203,7 @@
         <div class="kpi-group kpi-group--fundamentals">
           <div class="kpi-group-heading"><p id="kpiFundamentalEyebrow">BUSINESS HEALTH</p><h3 id="kpiFundamentalTitle">公司體質與成長</h3><small id="kpiFundamentalNote">公司是否穩健，且營運是否正在成長</small></div>
           <div class="kpi-grid">
-            <article id="kpiHealthCard"><span id="kpiHealthLabel">健康度</span><strong id="kpiHealth">資料不足</strong><small id="kpiHealthLevel">資料覆蓋門檻 70%</small><button class="learn-term" type="button" data-learning-term="financial_health">看懂指標</button></article>
+            <article id="kpiHealthCard"><span id="kpiHealthLabel">七維度資料覆蓋率</span><strong id="kpiHealth">資料不足</strong><small id="kpiHealthLevel">各項獨立呈現</small><button class="learn-term" type="button" data-learning-term="financial_health">看懂指標</button></article>
             <article id="kpiRevenueCard"><span id="kpiRevenueLabel">近月營收 YoY</span><strong id="kpiRevenue">資料不足</strong><small id="kpiRevenuePeriod">—</small><button class="learn-term" type="button" data-learning-term="revenue_yoy">看懂指標</button></article>
             <article id="kpiEpsCard"><span id="kpiEpsLabel">最新季 EPS</span><strong id="kpiEps">資料不足</strong><small id="kpiEpsPeriod">—</small><button class="learn-term" type="button" data-learning-term="eps">看懂指標</button></article>
           </div>
@@ -297,6 +303,6 @@
     <div class="learning-dialog-header"><div><p class="eyebrow">INVESTMENT LEARNING</p><h2 id="learningDialogTitle">投資小教室</h2></div><button id="closeLearning" class="icon-button" type="button" aria-label="關閉投資小教室">×</button></div>
     <div id="learningDialogContent"></div>
   </dialog>
-  <script type="module" src="/static/js/app.js?v=23"></script>
+  <script type="module" src="/static/js/app.js?v=24"></script>
 </body>
 </html>

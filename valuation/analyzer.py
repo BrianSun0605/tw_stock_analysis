@@ -9,7 +9,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from valuation.annual import annual_inputs, quality_signals
 
 
-MIN_SCORE_COVERAGE = 0.70
 MIN_PE_DAYS = 60
 
 
@@ -617,7 +616,7 @@ class ValuationAnalyzer:
     #
     # 原有 5 維度 + 新增「品質力」(Quality) + 「現金流」(Cash Flow)
     #
-    #  維度         權重   核心指標
+    #  維度       覆蓋權重   核心指標
     # ──────────────────────────────────────
     #  成長性        22%   營收 YoY、EPS 成長、盈餘成長
     #  估值          20%   目前 PE 與歷史中位數比較
@@ -629,7 +628,7 @@ class ValuationAnalyzer:
     # ═════════════════════════════════════════════════════════
 
     def calculate_health_score(self) -> Dict[str, Any]:
-        """Return a score only when enough weighted inputs exist for a useful summary."""
+        """Score dimensions independently. Weights describe data coverage only."""
         valuation = self._valuation_component(self.get_fair_price_range())
         peg = self.get_peg()
         rev = self.assess_revenue_growth()
@@ -695,29 +694,7 @@ class ValuationAnalyzer:
         components["valuation"].update(
             {key: value for key, value in valuation.items() if key != "score"}
         )
-        if coverage < MIN_SCORE_COVERAGE:
-            return {
-                "total_score": None,
-                "level": "資料不足",
-                "coverage": coverage,
-                "components": components,
-            }
-        total = round(
-            sum(
-                score * weight
-                for weight, available, score in definitions.values()
-                if available
-            )
-            / available_weight,
-            1,
-        )
-        level = "良好" if total >= 70 else "普通" if total >= 45 else "需謹慎"
-        return {
-            "total_score": total,
-            "level": level,
-            "coverage": coverage,
-            "components": components,
-        }
+        return {"coverage": coverage, "components": components}
 
     def _score_growth(self, rev, peg) -> float:
         """依營收年增、營收動能與獲利成長計分。"""
@@ -1083,7 +1060,6 @@ class ValuationAnalyzer:
         """
         fair = self.get_fair_price_range()
         rev = self.assess_revenue_growth()
-        health = self.calculate_health_score()
         f_score = self._calc_piotroski_f_score()
         z_score = self._calc_altman_z_score()
         warnings = []
@@ -1257,17 +1233,6 @@ class ValuationAnalyzer:
                     }
                 )
 
-        # ── 健康度總評警示 ──
-        if health["total_score"] is not None and health["total_score"] < 45:
-            warnings.append(
-                {
-                    "type": "綜合健康度",
-                    "level": "red",
-                    "horizon": "mid",
-                    "msg": f"綜合健康度僅 {health['total_score']} 分，整體表現偏弱",
-                }
-            )
-
         return warnings
 
     # ═══════════════════════════════════════════
@@ -1286,14 +1251,8 @@ class ValuationAnalyzer:
         lines = []
         name = self.stock_info.get("name", self.stock_id)
 
-        # 整體評級
         lines.append(f"【{name} 估值分析】")
-        if score.get("total_score") is None:
-            lines.append(
-                f"健康評分：資料不足（覆蓋率 {score.get('coverage', 0) * 100:.0f}%）"
-            )
-        else:
-            lines.append(f"健康評分：{score['total_score']} 分（{score['level']}）")
+        lines.append(f"七維度資料覆蓋率 {score['coverage']:.0%}，各項獨立呈現。")
 
         # 新指標摘要
         if f_score is not None:

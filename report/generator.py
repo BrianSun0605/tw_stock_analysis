@@ -42,6 +42,7 @@ class PDFReport:
         model_assessments: Optional[Dict[str, Any]] = None,
         progress_callback: Optional[callable] = None,
         language: str = "zh-TW",
+        supplemental_sources: Optional[List[Dict[str, Any]]] = None,
     ):
         self.stock_info = stock_info
         self.price_data = price_data
@@ -54,6 +55,7 @@ class PDFReport:
         self.valuation_analysis = valuation_analysis
         self.dividend_data = dividend_data
         self.peers_data = peers_data or []
+        self.supplemental_sources = supplemental_sources or []
         self.financial_snapshot = financial_snapshot or {}
         self.model_assessments = model_assessments or {}
         self.progress_callback = progress_callback
@@ -118,7 +120,7 @@ class PDFReport:
             ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             stock_id = self.stock_info.get("stock_id", "unknown")
             safe_stock_id = re.sub(r"[^0-9A-Za-z_-]", "_", str(stock_id)) or "unknown"
-            filename = f"{safe_stock_id}_report_{ts}_{uuid.uuid4().hex[:8]}.pdf"
+            filename = f"{safe_stock_id}_report_{self.language}_{ts}_{uuid.uuid4().hex[:8]}.pdf"
         filename = os.path.basename(str(filename))
         if not filename.lower().endswith(".pdf"):
             raise ValueError("PDF filename must end with .pdf")
@@ -243,17 +245,6 @@ class PDFReport:
         return bool(re.search(r"[\u3400-\u9fff]", str(value or "")))
 
     @staticmethod
-    def _english_health_level(value: Any) -> str:
-        """Localize labels produced by the Chinese-only valuation engine."""
-        label = str(value or "Unavailable")
-        return {
-            "良好": "Good",
-            "普通": "Fair",
-            "需謹慎": "Needs caution",
-            "資料不足": "Insufficient data",
-        }.get(label, "Reference level" if PDFReport._has_cjk_text(label) else label)
-
-    @staticmethod
     def _english_risk_category(value: Any) -> str:
         """Translate every current system-generated risk category.
 
@@ -277,7 +268,6 @@ class PDFReport:
             "葛拉漢警訊": "Graham-value warning",
             "流動性": "Liquidity",
             "獲利衰退": "Profitability decline",
-            "綜合健康度": "Overall fundamental health",
         }
         return translations.get(
             label,
@@ -367,10 +357,6 @@ class PDFReport:
                 r"^股價\s*([^\s]+)\s*顯著高於\s*Graham Number\s*([^，,]+)[，,]價值投資角度偏貴$",
                 "Market price \\1 is materially above Graham Number \\2; it appears expensive under this value reference.",
             ),
-            (
-                r"^綜合健康度僅\s*([^\s]+)\s*分[，,]整體表現偏弱$",
-                "Overall fundamental health is only \\1 points; the broad result appears weak.",
-            ),
         )
         for pattern, replacement in patterns:
             if re.fullmatch(pattern, message):
@@ -401,15 +387,9 @@ class PDFReport:
         warnings = value.get("risk_warnings") or []
         lines = [f"{self._english_name()} valuation analysis"]
 
-        health_score = health.get("total_score")
-        if health_score is None:
-            lines.append(
-                f"Fundamental health score: Insufficient data (coverage {float(health.get('coverage') or 0) * 100:.0f}%)."
-            )
-        else:
-            lines.append(
-                f"Fundamental health score: {health_score} points ({self._english_health_level(health.get('level'))})."
-            )
+        if health:
+            coverage = float(health.get("coverage") or 0)
+            lines.append(f"Data coverage across seven dimensions: {coverage:.0%}.")
 
         piotroski = quality.get("piotroski_f_score")
         if piotroski is not None:
@@ -1110,24 +1090,11 @@ class PDFReport:
 
         self.pdf.add_page()
         self._section_title("Fundamental Health and Quality")
-        health_rows = []
         if health:
-            total = health.get("total_score")
-            health_rows.extend(
-                [
-                    (
-                        "Health score",
-                        f"{total} / 100" if total is not None else "Insufficient data",
-                    ),
-                    ("Health level", self._english_health_level(health.get("level"))),
-                    (
-                        "Input coverage",
-                        f"{float(health.get('coverage') or 0) * 100:.0f}%",
-                    ),
-                ]
+            coverage = float(health.get("coverage") or 0)
+            self._multi_cell(
+                0, 6, f"Data coverage {coverage:.0%}. Weights apply only to coverage."
             )
-        if health_rows:
-            self._render_table((82, 108), health_rows)
 
         components = health.get("components") or {}
         if components:
@@ -1156,7 +1123,7 @@ class PDFReport:
                 )
                 rows.append(
                     (
-                        f"{labels.get(key, key)} (weight {weight})",
+                        f"{labels.get(key, key)} (coverage weight {weight})",
                         display,
                     )
                 )
@@ -1593,12 +1560,35 @@ class PDFReport:
             self._multi_cell(0, 6, definition)
             self.pdf.ln(2)
 
+    def _supplemental_source_notes(self):
+        if not self.supplemental_sources:
+            return
+        english = self.language == "en"
+        labels = {
+            "dividend": "Dividend history" if english else "股利紀錄",
+            "peer": "Peer info" if english else "同業欄位",
+            "calendar": "Calendar" if english else "行事曆",
+        }
+        missing = "Unavailable" if english else "未提供"
+        label = "Fallback sources and retrieval times" if english else "備援來源及抓取時間"
+        self.pdf.ln(4)
+        self._font("B", 10)
+        self._multi_cell(0, 6, label)
+        self._font("", 9)
+        for item in self.supplemental_sources:
+            name = labels[item["kind"]]
+            ticker = item["ticker"]
+            source = item["source"] or missing
+            fetched = item["fetched_at"] or missing
+            self._multi_cell(0, 5, f"{name} {ticker} · {source} · {fetched}")
+
     def _add_english_disclaimer(self):
         self.pdf.add_page()
         self._section_title("Method and Disclaimer")
         self._font("", 10)
         prices = self.price_info.get("_price_source", "Yahoo Finance")
         self._multi_cell(0, 6, f"Market price source: {prices}.")
+        self._supplemental_source_notes()
         if self.financial_snapshot.get("status") == "unavailable":
             self._multi_cell(0, 6, "Official quarterly statements unavailable.")
         if self.financial_snapshot.get("status") == "stale" or any(
@@ -2381,85 +2371,26 @@ class PDFReport:
             if score:
                 self.pdf.ln(3)
                 self._font("B", 11)
-                self.pdf.cell(0, 7, "健康度評分", new_x="LMARGIN", new_y="NEXT")
-                ts = score["total_score"]
-                level = score["level"]
-                if ts is None:
-                    self._font("", 9)
-                    self.pdf.cell(
-                        0,
-                        7,
-                        f"  資料不足（覆蓋權重 {score.get('coverage', 0) * 100:.0f}%）",
-                        new_x="LMARGIN",
-                        new_y="NEXT",
-                    )
-                elif ts >= 70:
-                    scolor = (0, 128, 0)
-                elif ts >= 45:
-                    scolor = (200, 150, 0)
-                else:
-                    scolor = (200, 0, 0)
-                if ts is not None:
-                    self._font("B", 14)
-                    self.pdf.set_text_color(*scolor)
-                    self.pdf.cell(
-                        0,
-                        8,
-                        f"  {ts} 分（{level}，資料覆蓋 {score.get('coverage', 0) * 100:.0f}%）",
-                        new_x="LMARGIN",
-                        new_y="NEXT",
-                    )
-                    self.pdf.set_text_color(0, 0, 0)
-                    self._font("", 8)
-                    self.pdf.ln(1)
-                    self.pdf.set_text_color(130, 130, 130)
-                    self.pdf.cell(
-                        0,
-                        5,
-                        "  對照：70+ 良好 ｜ 45~69 普通 ｜ <45 需謹慎",
-                        new_x="LMARGIN",
-                        new_y="NEXT",
-                    )
-                    self.pdf.set_text_color(0, 0, 0)
-                    self._font("", 8)
-                    comps = score.get("components", {})
-                    label_w = 25
-                    bar_w = 80
-                    score_w = 15
-                    for cname, cdata in comps.items():
-                        cs = cdata["score"]
-                        if cs is None:
-                            continue
-                        label_map = {
-                            "growth": "成長性",
-                            "valuation": "估值",
-                            "profitability": "獲利",
-                            "quality": "品質力",
-                            "momentum": "動能",
-                            "stability": "穩定",
-                            "cashflow": "現金流",
-                        }
-                        cn = label_map.get(cname, cname)
-                        cs_color = (
-                            (0, 128, 0)
-                            if cs >= 70
-                            else ((200, 150, 0) if cs >= 45 else (200, 0, 0))
-                        )
-                        self.pdf.cell(label_w, 5, f"  {cn}", border=0)
-                        x0 = self.pdf.get_x()
-                        fill_w = max(bar_w * cs / 100, 1.5) if cs > 0 else 0
-                        self.pdf.set_fill_color(*cs_color)
-                        self.pdf.rect(x0, self.pdf.get_y(), fill_w, 5, "F")
-                        self.pdf.set_fill_color(255, 255, 255)
-                        self.pdf.set_x(x0 + bar_w)
-                        self.pdf.cell(
-                            score_w,
-                            5,
-                            f"{cs:.1f}",
-                            new_x="LMARGIN",
-                            new_y="NEXT",
-                            align="R",
-                        )
+                self.pdf.cell(0, 7, "七維度健康度", new_x="LMARGIN", new_y="NEXT")
+                coverage = float(score.get("coverage") or 0)
+                self._font("", 9)
+                self._multi_cell(0, 6, f"資料覆蓋率 {coverage:.0%}，各項獨立呈現。")
+                labels = {
+                    "growth": "成長性",
+                    "valuation": "估值",
+                    "profitability": "獲利能力",
+                    "quality": "品質",
+                    "momentum": "動能",
+                    "stability": "穩定性",
+                    "cashflow": "現金流",
+                }
+                rows = []
+                for key, item in (score.get("components") or {}).items():
+                    points = item.get("score")
+                    display = f"{points:.1f} / 100" if points is not None else "未計分"
+                    rows.append((labels.get(key, key), display))
+                if rows:
+                    self._render_table((105, 85), rows, font_size=8)
 
                 component = (score.get("components") or {}).get("valuation") or {}
                 if component.get("note"):
@@ -2702,6 +2633,7 @@ class PDFReport:
             align="C",
         )
         self.pdf.set_text_color(0, 0, 0)
+        self._supplemental_source_notes()
 
     def _add_glossary(self):
         self.pdf.add_page()
@@ -2733,8 +2665,8 @@ class PDFReport:
                 "（中位數情境價 - 目前股價）/ 中位數情境價。差距無法用來保證下檔風險。",
             ),
             (
-                "健康度評分",
-                "資料覆蓋至少 70% 才顯示。權重為成長 22%、估值 20%、獲利 18%、品質 15%、動能 12%、穩定 8%、現金流 5%。這些權重未經績效回測校準。",
+                "七維度資料覆蓋率",
+                "各項獨立計分。僅計算資料覆蓋率時使用以下權重，成長 22%、估值 20%、獲利 18%、品質 15%、動能 12%、穩定 8%、現金流 5%。",
             ),
         ]
         if is_etf:

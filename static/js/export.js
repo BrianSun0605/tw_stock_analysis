@@ -72,9 +72,15 @@ export function buildSummaryCsv(data, language = "zh-TW") {
     add("成長參考分級", "Growth reference tier", growth.reference_rating ?? growth.experimental_rating);
     add("12 個月營收成長估計百分點", "12-month revenue-growth estimate (percentage points)", growth.prediction_pct);
     add("成長模型狀態", "Growth model status", growth.status);
-    add("健康度", "Health score", health.score);
     add("健康度資料覆蓋率", "Health-data coverage", health.coverage);
     add("估值狀態", "Valuation status", data.data_quality?.valuation_status);
+    for (const [key, name] of Object.entries({
+      growth: "成長", profitability: "獲利", quality: "品質", momentum: "動能",
+      stability: "穩定性", cashflow: "現金流",
+    })) {
+      const item = health.components?.[key];
+      if (item) add("健康度" + name + "分數", key + " score", item.score ?? L("未計分", "Not scored"));
+    }
     const valuation = health.components?.valuation;
     if (valuation) {
       add("健康度估值分數", "Valuation score", valuation.score ?? L("未計分", "Not scored"));
@@ -108,6 +114,17 @@ export function buildSummaryCsv(data, language = "zh-TW") {
       [L("近月營收 YoY 百分點", "Latest revenue YoY (percentage points)"), unavailable(data.revenue?.latest_yoy)],
       [L("最新季 EPS", "Latest quarterly EPS"), unavailable(data.eps?.eps)], [L("股利殖利率百分點", "Dividend yield (percentage points)"), unavailable(data.dividend?.yield)],
     );
+  }
+  const sourceLabels = {
+    dividend: L("股利紀錄", "Dividend history"),
+    calendar: L("行事曆事件", "Calendar events"),
+    peer: L("同業欄位", "Peer info"),
+  };
+  for (const item of data.data_provenance?.supplemental || []) {
+    const label = [sourceLabels[item.kind], item.ticker].filter(Boolean).join(" ");
+    rows.push([label + L(" 備援來源", " fallback source"), item.source || L("未提供", "Unavailable")]);
+    rows.push([label + L(" 抓取時間", " retrieved"), item.fetched_at || L("未提供", "Unavailable")]);
+    if (item.observed_at) rows.push([label + L(" 資料日期", " data date"), item.observed_at]);
   }
   rows.push([L("新聞分類方法", "News classification method"), unavailable(data.sentiment_method)]);
   return `\uFEFF${rows.map(row => row.map(csvCell).join(",")).join("\r\n")}\r\n`;

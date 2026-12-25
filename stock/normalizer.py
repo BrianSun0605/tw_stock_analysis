@@ -1469,6 +1469,20 @@ def _lookup(query: str) -> Dict[str, Any]:
     }
 
 
+def offline_directory() -> Dict[str, Any]:
+    """Public reference data only, with the actual registry snapshot date."""
+    refresh_stock_db()
+    with REGISTRY_LOCK:
+        return {
+            "updated_at": STOCK_DB_UPDATED_AT,
+            "source": STOCK_DB_SOURCE,
+            "securities": [
+                [code, item["name"], item.get("market", ""), item.get("asset_type", "")]
+                for code, item in sorted(STOCK_DB.items())
+            ],
+        }
+
+
 def search_stock(query: str) -> List[Dict[str, Any]]:
     refresh_stock_db()
     value = str(query or "").strip()

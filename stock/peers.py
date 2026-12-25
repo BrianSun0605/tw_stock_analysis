@@ -1,9 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 import math
 
 import yfinance as yf
 
 from stock.availability import yahoo_call
+from stock.calendar import _timestamp_to_taipei_date
 from stock.data import _suffix, _yield_as_decimal
 from stock.yf_errors import YFINANCE_EXCEPTIONS
 from stock.normalizer import REGISTRY_LOCK, STOCK_DB
@@ -37,6 +39,9 @@ def _fetch_peer(stock_id: str, stock: dict) -> dict:
         price = info.get("currentPrice") or info.get("regularMarketPrice")
         result.update(
             {
+                "source": "Yahoo Finance info",
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "observed_at": _timestamp_to_taipei_date(info.get("regularMarketTime")),
                 "pe": _positive_pe(info.get("trailingPE")),
                 "price": round(float(price), 2) if price is not None else None,
                 "market_cap": info.get("marketCap"),
@@ -69,6 +74,9 @@ def _target_peer(stock_id: str, stock: dict, data: dict) -> dict:
     return {
         "stock_id": stock_id,
         "name": stock.get("name", stock_id),
+        "source": "Yahoo Finance info",
+        "fetched_at": data.get("_info_fetched_at"),
+        "observed_at": _timestamp_to_taipei_date(data.get("regularMarketTime")),
         "pe": _positive_pe(data.get("trailingPE")),
         "price": round(float(price), 2) if price is not None else None,
         "dividend_yield": round(normalized_yield * 100, 2)
@@ -87,7 +95,7 @@ def get_peers_comparison(
 ) -> list[dict]:
     if not industry:
         return []
-    cache_key = f"peers:{stock_id}:{industry}:{market}:{max_peers}"
+    cache_key = f"peers_v2:{stock_id}:{industry}:{market}:{max_peers}"
     with REGISTRY_LOCK:
         target = STOCK_DB.get(stock_id)
         entries = list(STOCK_DB.items())

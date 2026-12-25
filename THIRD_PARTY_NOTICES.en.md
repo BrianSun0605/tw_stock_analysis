@@ -26,7 +26,7 @@ The font may be distributed with software but must not be sold by itself. If the
 | NumPy | 2.4.6 | BSD-3-Clause and bundled-component licenses |
 | pandas | 3.0.3 | BSD-3-Clause |
 | Matplotlib | 3.10.9 | Matplotlib License and bundled-component licenses |
-| fpdf2 | 2.8.7 | LGPL-3.0-only |
+| fpdf2 | 2.8.8 | LGPL-3.0-only |
 | Requests | 2.33.1 | Apache-2.0 |
 | Beautiful Soup | 4.15.0 | MIT |
 | lxml | 6.1.1 | BSD-3-Clause |

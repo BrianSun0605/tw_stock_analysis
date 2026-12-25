@@ -93,7 +93,8 @@ def test_pdf_is_generated_only_after_explicit_request(monkeypatch):
     assert report_messages[-1]["filename"] == "2330_report_unique.pdf"
     snapshot = client.get(f"/task/{task_id}").get_json()
     assert snapshot["status"] == "completed"
-    assert snapshot["can_generate_report"] is False
+    assert snapshot["can_generate_report"] is True
+    assert snapshot["reports"] == {"zh-TW": "2330_report_unique.pdf"}
 
 
 def test_only_one_analysis_or_pdf_job_can_run(monkeypatch):
@@ -176,3 +177,41 @@ def test_large_chart_and_recovered_cursor_survive_event_ring(monkeypatch):
     assert client.post(f"/task/{task_id}/report").status_code == 202
     messages = _sse_messages(client.get(f"/stream/{task_id}?after={cursor}"))
     assert [event["filename"] for event in messages] == ["test.pdf"]
+
+
+def test_bilingual_reports_share_snapshot_and_recover_after_reload(monkeypatch):
+    _clear_tasks()
+    analysis = _result({"stock": {"stock_id": "0050"}})
+    calls = []
+
+    def run(query, **kwargs):
+        calls.append(("analysis", kwargs["language"]))
+        return analysis
+
+    def export(result, **kwargs):
+        assert result is analysis
+        language = kwargs["language"]
+        calls.append(("pdf", language))
+        return f"0050_{language}.pdf"
+
+    monkeypatch.setattr(webui, "analyze_service", run)
+    monkeypatch.setattr(webui, "generate_report_service", export)
+    client = webui.create_app(testing=True).test_client()
+    tid = client.post("/analyze", json={"query": "0050", "language": "en"}).json["task_id"]
+    url = f"/task/{tid}"
+    _sse_messages(client.get(f"/stream/{tid}"))
+    assert client.post(url + "/report", json={"language": "fr"}).status_code == 400
+    reports = {}
+    for language in ("zh-TW", "en"):
+        cursor = client.get(url).json["last_event_id"]
+        response = client.post(url + "/report", json={"language": language})
+        assert response.status_code == 202
+        events = _sse_messages(client.get(f"/stream/{tid}?after={cursor}"))
+        reports[language] = f"0050_{language}.pdf"
+        assert events[-1]["reports"] == reports
+        snapshot = client.get(url).json
+        assert snapshot["reports"] == reports
+        assert snapshot["can_generate_report"] is (len(reports) == 1)
+        assert client.post(url + "/report", json={"language": language}).status_code == 409
+    assert calls == [("analysis", "en"), ("pdf", "zh-TW"), ("pdf", "en")]
+    assert webui.tasks[tid]["analysis_result"] is None
