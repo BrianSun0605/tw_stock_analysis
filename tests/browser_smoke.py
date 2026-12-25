@@ -4,7 +4,7 @@ import threading
 from types import SimpleNamespace
 
 from playwright.sync_api import expect, sync_playwright
-from werkzeug.serving import make_server
+from werkzeug.serving import WSGIRequestHandler, make_server
 
 import webui
 
@@ -23,7 +23,23 @@ def test_mobile_report_languages_and_offline_classroom(monkeypatch):
     monkeypatch.setattr(webui, "analyze_service", analyze)
     monkeypatch.setattr(webui, "generate_report_service", generate)
     app = webui.create_app(testing=True, public_mode=True)
-    server = make_server("127.0.0.1", 0, app, threaded=True)
+    disconnected = threading.Event()
+
+    class Handler(WSGIRequestHandler):
+        def handle(self):
+            # Chromium can still send service-worker fetches to loopback when
+            # Playwright sets the page offline. Drop those connections too.
+            if disconnected.is_set():
+                return
+            super().handle()
+
+    server = make_server(
+        "127.0.0.1",
+        0,
+        app,
+        threaded=True,
+        request_handler=Handler,
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -47,10 +63,13 @@ def test_mobile_report_languages_and_offline_classroom(monkeypatch):
             expect(page.locator("#downloadPdf")).to_be_visible()
             assert calls == ["2330", "zh-TW", "en"]
 
+            disconnected.set()
             context.set_offline(True)
             page.close()
             page = context.new_page()
-            page.goto(url)
+            response = page.goto(url)
+            assert response.from_service_worker
+            expect(page.locator("#lookup")).to_be_visible()
             expect(page.locator("#shutdownApp")).to_have_count(0)
             page.fill("#lookup", "0050")
             expect(page.locator("#matches")).to_contain_text("元大台灣50")
@@ -61,6 +80,7 @@ def test_mobile_report_languages_and_offline_classroom(monkeypatch):
             page.click("#openLearning")
             expect(page.locator(".course-actions")).to_contain_text("Key questions (1)")
             assert not page.evaluate("async () => !!(await caches.match('/'))")
+            disconnected.clear()
             context.set_offline(False)
             page.reload()
             expect(page.locator("#stockQuery")).to_be_visible()
