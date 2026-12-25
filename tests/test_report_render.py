@@ -557,8 +557,13 @@ def test_english_etf_pdf_percentage_and_missing_dividend_values():
     report.pdf = Mock()
     report._font = Mock()
     report.stock_info = {
-        "is_etf": True, "premium_pct": 0.4, "expense_ratio": 0.004, "nav_status": "matched",
-        "nav_price": 100, "nav_close": 100.4, "nav_date": "2025-01-06",
+        "is_etf": True,
+        "premium_pct": 0.4,
+        "expense_ratio": 0.004,
+        "nav_status": "matched",
+        "nav_price": 100,
+        "nav_close": 100.4,
+        "nav_date": "2025-01-06",
     }
     report.dividend_data = {"latest_yield": 0, "last_completed_year": None}
     report._add_english_valuation_section()

@@ -197,7 +197,9 @@ def test_bilingual_reports_share_snapshot_and_recover_after_reload(monkeypatch):
     monkeypatch.setattr(webui, "analyze_service", run)
     monkeypatch.setattr(webui, "generate_report_service", export)
     client = webui.create_app(testing=True).test_client()
-    tid = client.post("/analyze", json={"query": "0050", "language": "en"}).json["task_id"]
+    tid = client.post("/analyze", json={"query": "0050", "language": "en"}).json[
+        "task_id"
+    ]
     url = f"/task/{tid}"
     _sse_messages(client.get(f"/stream/{tid}"))
     assert client.post(url + "/report", json={"language": "fr"}).status_code == 400
@@ -212,6 +214,8 @@ def test_bilingual_reports_share_snapshot_and_recover_after_reload(monkeypatch):
         snapshot = client.get(url).json
         assert snapshot["reports"] == reports
         assert snapshot["can_generate_report"] is (len(reports) == 1)
-        assert client.post(url + "/report", json={"language": language}).status_code == 409
+        assert (
+            client.post(url + "/report", json={"language": language}).status_code == 409
+        )
     assert calls == [("analysis", "en"), ("pdf", "zh-TW"), ("pdf", "en")]
     assert webui.tasks[tid]["analysis_result"] is None

@@ -110,7 +110,9 @@ def get_dividend_data(
         annual_yields = []
         if "Close" in history_frame:
             for year in range(last_complete_year - 2, last_complete_year + 1):
-                prices = history_frame.loc[history_frame.index.year == year, "Close"].dropna()
+                prices = history_frame.loc[
+                    history_frame.index.year == year, "Close"
+                ].dropna()
                 if (
                     not prices.empty
                     and prices.index[0].month == 1
@@ -120,7 +122,9 @@ def get_dividend_data(
                     and prices.iloc[-1] > 0
                 ):
                     annual_yields.append(yearly[year] / prices.iloc[-1] * 100)
-        avg_yield = round(sum(annual_yields) / 3, 2) if len(annual_yields) == 3 else None
+        avg_yield = (
+            round(sum(annual_yields) / 3, 2) if len(annual_yields) == 3 else None
+        )
 
         result = {
             "has_dividend": True,
@@ -132,7 +136,9 @@ def get_dividend_data(
             "consecutive_years": consecutive,
             "latest_yield": latest_yield,
             "latest_yield_basis": "last_completed_year",
-            "last_completed_year": last_complete_year if last_complete_dividend is not None else None,
+            "last_completed_year": last_complete_year
+            if last_complete_dividend is not None
+            else None,
             "ytd_dividend": ytd_dividend,
             "ytd_yield": ytd_yield,
             "avg_yield_3y": avg_yield,

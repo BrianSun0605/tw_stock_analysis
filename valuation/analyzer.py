@@ -173,7 +173,10 @@ class ValuationAnalyzer:
         self.stock_id = stock_id
         self.eps_data = sorted(
             eps_data or [],
-            key=lambda item: (int(item.get("year") or 0), int(item.get("quarter") or 0)),
+            key=lambda item: (
+                int(item.get("year") or 0),
+                int(item.get("quarter") or 0),
+            ),
         )
         self.price_data = price_data or {}
         self.revenue_data = revenue_data or []
@@ -296,7 +299,9 @@ class ValuationAnalyzer:
         self._quality = quality_signals(self.annual)
         if self.is_etf or self._is_financial:
             self._quality = {
-                **quality_signals({}), "status": "not_applicable", "signals": []
+                **quality_signals({}),
+                "status": "not_applicable",
+                "signals": [],
             }
 
     def _current_ttm(self):
@@ -313,9 +318,10 @@ class ValuationAnalyzer:
             as_of = pd.to_datetime(self.price_info.get("price_date"), errors="coerce")
             ordinal = _quarter_ordinal(*end)
             next_year, next_q = divmod(ordinal + 1, 4)
-            if pd.notna(as_of) and as_of.date() >= _filing_available_date(
-                next_year, next_q + 1
-            ).date():
+            if (
+                pd.notna(as_of)
+                and as_of.date() >= _filing_available_date(next_year, next_q + 1).date()
+            ):
                 return None, "stale"
             trailing = self.ttm_map.get(end)
             if trailing is not None:
@@ -338,10 +344,10 @@ class ValuationAnalyzer:
         for years in range(1, 6):
             if any(
                 "eps_conflict" in row or row.get("status") == "stale"
-                for row in self.eps_data[-4 * years:]
+                for row in self.eps_data[-4 * years :]
             ):
                 break
-            window = self.eps_sorted[-4 * years:]
+            window = self.eps_sorted[-4 * years :]
             if len(window) != 4 * years or not _is_consecutive_quarters(window):
                 break
             blocks.append(round(sum(q["eps"] for q in window[:4]), 4))
@@ -356,7 +362,12 @@ class ValuationAnalyzer:
         normal = round(float(np.median(blocks)), 4) if len(blocks) >= 3 else None
         if normal and normal > 0 and abs(self.ttm_eps / normal - 1) >= 0.30:
             flags.append("deviation")
-        return {"flags": flags, "years": len(blocks), "annual_eps": blocks, "median_eps": normal}
+        return {
+            "flags": flags,
+            "years": len(blocks),
+            "annual_eps": blocks,
+            "median_eps": normal,
+        }
 
     def get_fair_price_range(self) -> Optional[Dict[str, Any]]:
         """Reprice trailing earnings at historical P/E quartiles without growth uplift."""
@@ -369,7 +380,9 @@ class ValuationAnalyzer:
             "ttm_source": self.ttm_source,
             "earnings_check": self._earnings_check(),
             "current_price": self.current_price,
-            "current_pe": round(self.current_price / ttm, 2) if self.current_price else None,
+            "current_pe": round(self.current_price / ttm, 2)
+            if self.current_price
+            else None,
             "sample_size": len(self._daily_pe),
             "eps_growth_rate": round(growth, 6) if growth is not None else None,
             "cheap": None,
@@ -385,17 +398,19 @@ class ValuationAnalyzer:
             key: round(self._pe_percentiles[key], 4)
             for key in ("p25", "p50", "p75", "mean")
         }
-        result.update({
-            "pe_p25": pe["p25"],
-            "pe_p50": pe["p50"],
-            "pe_p75": pe["p75"],
-            "pe_mean": pe["mean"],
-            "pe_std": round(self._pe_percentiles["std"], 2),
-            "historical_pe_percentiles": pe,
-            "cheap": round(ttm * pe["p25"], 2),
-            "fair": round(ttm * pe["p50"], 2),
-            "expensive": round(ttm * pe["p75"], 2),
-        })
+        result.update(
+            {
+                "pe_p25": pe["p25"],
+                "pe_p50": pe["p50"],
+                "pe_p75": pe["p75"],
+                "pe_mean": pe["mean"],
+                "pe_std": round(self._pe_percentiles["std"], 2),
+                "historical_pe_percentiles": pe,
+                "cheap": round(ttm * pe["p25"], 2),
+                "fair": round(ttm * pe["p50"], 2),
+                "expensive": round(ttm * pe["p75"], 2),
+            }
+        )
         check = result["earnings_check"]
         if check and (check["median_eps"] or 0) > 0:
             check["median_price"] = round(check["median_eps"] * pe["p50"], 2)
@@ -532,7 +547,9 @@ class ValuationAnalyzer:
             key=lambda r: (int(r["year"]), int(r["month"])),
         )
         observations = [
-            r for r in records if r.get("yoy") is not None and r.get("status") != "stale"
+            r
+            for r in records
+            if r.get("yoy") is not None and r.get("status") != "stale"
         ]
         if len(observations) < 3:
             return None
@@ -663,7 +680,8 @@ class ValuationAnalyzer:
                 self._score_quality(),
             ),
             "momentum": (
-                0.12, has_price_momentum and not self.price_info.get("_price_stale"),
+                0.12,
+                has_price_momentum and not self.price_info.get("_price_stale"),
                 self._score_momentum(),
             ),
             "stability": (
@@ -745,18 +763,33 @@ class ValuationAnalyzer:
 
         def skip(reason, zh, en):
             return {
-                "score": None, "reason": reason, "sample_size": days,
-                "note": zh, "note_en": en,
+                "score": None,
+                "reason": reason,
+                "sample_size": days,
+                "note": zh,
+                "note_en": en,
             }
 
         status = self._valuation_status()
         if status != "available":
             messages = {
                 "source_stale": ("行情或 EPS 為舊快取。", "Price or EPS is stale."),
-                "source_conflict": ("單季 EPS 來源不一致。", "Quarterly EPS sources disagree."),
-                "conflict": ("近四季 EPS 正負號不一致。", "Trailing EPS sources disagree on the sign."),
-                "nonpositive": ("近四季 EPS ≤ 0，本益比不適用。", "Trailing EPS is zero or negative."),
-                "stale": ("缺少已到申報期限的最新季報。", "The latest filing is overdue."),
+                "source_conflict": (
+                    "單季 EPS 來源不一致。",
+                    "Quarterly EPS sources disagree.",
+                ),
+                "conflict": (
+                    "近四季 EPS 正負號不一致。",
+                    "Trailing EPS sources disagree on the sign.",
+                ),
+                "nonpositive": (
+                    "近四季 EPS ≤ 0，本益比不適用。",
+                    "Trailing EPS is zero or negative.",
+                ),
+                "stale": (
+                    "缺少已到申報期限的最新季報。",
+                    "The latest filing is overdue.",
+                ),
                 "missing_price": ("缺少有效股價。", "No valid price."),
                 "short_history": (
                     f"近一年僅有 {days} 個有效本益比交易日，至少需 {MIN_PE_DAYS} 日。",
@@ -806,7 +839,10 @@ class ValuationAnalyzer:
             score = 50 - 25 * (ratio - 1) - 5 * max(0, ratio - 2)
         return {
             "score": _clamp(score, 10, 100),
-            "basis": basis, "eps_used": eps, "pe_used": pe, "pe_p50": median,
+            "basis": basis,
+            "eps_used": eps,
+            "pe_used": pe,
+            "pe_p50": median,
             "sample_size": days,
             "note": f"依{zh} {eps:g} 元計算，本益比 {pe:g} 倍，歷史中位數 {median:g} 倍。",
             "note_en": f"{en} {eps:g} TWD. Scoring P/E {pe:g}x vs historical median {median:g}x.",
@@ -1009,7 +1045,10 @@ class ValuationAnalyzer:
         values = pi
         if any(value is None for value in values.values()):
             return None
-        if min(values["totalAssets"], values["totalLiabilities"], values["marketCap"]) <= 0:
+        if (
+            min(values["totalAssets"], values["totalLiabilities"], values["marketCap"])
+            <= 0
+        ):
             return None
 
         assets = values["totalAssets"]
@@ -1116,10 +1155,14 @@ class ValuationAnalyzer:
                 )
 
         if (fair or {}).get("earnings_check", {}) and fair["earnings_check"]["flags"]:
-            warnings.append({
-                "type": "獲利波動", "level": "yellow", "horizon": "mid",
-                "msg": "獲利集中或跨年差異大，請核對財報附註與估值計分依據。",
-            })
+            warnings.append(
+                {
+                    "type": "獲利波動",
+                    "level": "yellow",
+                    "horizon": "mid",
+                    "msg": "獲利集中或跨年差異大，請核對財報附註與估值計分依據。",
+                }
+            )
         elif fair and fair.get("current_pe") and fair.get("pe_p25"):
             if fair["current_pe"] < fair["pe_p25"] * 0.8:
                 warnings.append(
@@ -1346,13 +1389,15 @@ class ValuationAnalyzer:
         """Expose the same structure screen to legacy callers without rewarding yield."""
         from models.safety_model import assess_etf_structure
 
-        screen = assess_etf_structure({
-            "total_assets": self.price_info.get("totalAssets"),
-            "avg_volume": self.price_info.get("averageVolume"),
-            "expense_ratio": self.price_info.get("annualReportExpenseRatio"),
-            "tracking_index": self.stock_info.get("tracking_index"),
-            "premium_pct": self.price_info.get("_matched_premium_pct"),
-        })
+        screen = assess_etf_structure(
+            {
+                "total_assets": self.price_info.get("totalAssets"),
+                "avg_volume": self.price_info.get("averageVolume"),
+                "expense_ratio": self.price_info.get("annualReportExpenseRatio"),
+                "tracking_index": self.stock_info.get("tracking_index"),
+                "premium_pct": self.price_info.get("_matched_premium_pct"),
+            }
+        )
         return {
             "total_score": screen.get("score"),
             "coverage": screen["coverage"],
@@ -1437,9 +1482,7 @@ class ValuationAnalyzer:
 
         premium = _number(pi.get("_matched_premium_pct"))
         if premium is not None:
-            parts.append(
-                f"市價相對淨值差異 {premium:+.2f}%（請核對資料時間）"
-            )
+            parts.append(f"市價相對淨值差異 {premium:+.2f}%（請核對資料時間）")
 
         aum = _safe_get(pi, "totalAssets")
         if aum is not None:
@@ -1492,7 +1535,8 @@ class ValuationAnalyzer:
                 "altman_status": self._altman_status(self._calc_altman_z_score()),
                 "annual_period": self.annual.get("latest", {}).get("period"),
                 "cash_period": self.annual["latest"]["period"]
-                if self.annual and self.annual["latest"]["ocf"] is not None else None,
+                if self.annual and self.annual["latest"]["ocf"] is not None
+                else None,
                 "cash_conversion": self._cash_conversion(),
                 "altman_model": "original_public_manufacturer",
                 "graham_number": self._calc_graham_number(),

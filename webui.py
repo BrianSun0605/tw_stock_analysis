@@ -31,7 +31,11 @@ from services.analysis import (
     analyze as analyze_service,
     generate_report as generate_report_service,
 )
-from stock.normalizer import offline_directory, refresh_security_registry_if_due, search_stock
+from stock.normalizer import (
+    offline_directory,
+    refresh_security_registry_if_due,
+    search_stock,
+)
 from utils.logger import get_logger
 from storage.cleanup import cleanup_runtime_storage, remove_task_artifacts
 from version import __version__
@@ -613,8 +617,16 @@ def create_app(
             if language not in ("en", "zh-TW"):
                 return jsonify({"error": "不支援的 PDF 語言"}), 400
             if language in task["reports"]:
-                return jsonify({"error": "此語言的 PDF 已完成", "filename": task["reports"][language]}), 409
-            if task["status"] not in {"ready", "completed"} or task.get("analysis_result") is None:
+                return jsonify(
+                    {
+                        "error": "此語言的 PDF 已完成",
+                        "filename": task["reports"][language],
+                    }
+                ), 409
+            if (
+                task["status"] not in {"ready", "completed"}
+                or task.get("analysis_result") is None
+            ):
                 return jsonify({"error": "目前無法產生 PDF，請等待分析完成"}), 409
             active_count = sum(
                 other["status"] in ACTIVE_TASK_STATES

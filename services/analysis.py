@@ -346,14 +346,23 @@ def _build_preview(
             "price_stale": bool(price_info.get("_price_stale")),
             "revised_closes": price_info.get("_revised_closes", []),
             "revisions": [
-                {"series": series, "period": row.get("observed_at") or row.get("label"),
-                 **row["revision"]}
+                {
+                    "series": series,
+                    "period": row.get("observed_at") or row.get("label"),
+                    **row["revision"],
+                }
                 for series, rows in (("eps", eps_data), ("revenue", revenue_data))
-                for row in rows if row.get("revision")
+                for row in rows
+                if row.get("revision")
             ],
             "eps_conflicts": [
-                {"period": row.get("label"), "selected": row["eps"], "alternative": row["eps_conflict"]}
-                for row in eps_data if "eps_conflict" in row
+                {
+                    "period": row.get("label"),
+                    "selected": row["eps"],
+                    "alternative": row["eps_conflict"],
+                }
+                for row in eps_data
+                if "eps_conflict" in row
             ],
             "piotroski_coverage": (quality.get("piotroski_details") or {}).get(
                 "coverage"
@@ -369,11 +378,15 @@ def _build_preview(
                 "value": basic_info.get("current_price"),
                 "source": price_info.get("_price_source", "Yahoo Finance"),
                 "observed_at": _price_date(price_data) or "",
-                "fetched_at": price_info.get("_price_fetched_at") or snapshot_created_at or "",
+                "fetched_at": price_info.get("_price_fetched_at")
+                or snapshot_created_at
+                or "",
                 "unit": "TWD",
                 "currency": "TWD",
                 "status": "stale" if price_info.get("_price_stale") else "fallback",
-                "note": "舊收盤價，已停用估值。" if price_info.get("_price_stale") else "Yahoo 行情無法使用，採 FinMind 日收盤價。"
+                "note": "舊收盤價，已停用估值。"
+                if price_info.get("_price_stale")
+                else "Yahoo 行情無法使用，採 FinMind 日收盤價。"
                 if price_info.get("_price_source")
                 else "目前即時／歷史價格來源為 Yahoo Finance。",
             },
@@ -519,9 +532,10 @@ def analyze(
             financials = snapshot.financials()
         except YFINANCE_EXCEPTIONS:
             emit("Yahoo 年度損益表暫時無法取得。")
-        if getattr(balance_sheet, "empty", True) is False and getattr(
-            financials, "empty", True
-        ) is False:
+        if (
+            getattr(balance_sheet, "empty", True) is False
+            and getattr(financials, "empty", True) is False
+        ):
             _checkpoint(cancel_event, deadline)
             try:
                 cashflow = snapshot.cashflow()
@@ -547,7 +561,11 @@ def analyze(
         book = basic_info.get("bookValue")
         pb = (
             round(price / book, 4)
-            if not price_info.get("_price_stale") and price and price > 0 and book and book > 0
+            if not price_info.get("_price_stale")
+            and price
+            and price > 0
+            and book
+            and book > 0
             else None
         )
         price_info["priceToBook"] = basic_info["priceToBook"] = pb
@@ -555,7 +573,10 @@ def analyze(
     emit("[3/5] 計算成長性與財務安全（兩者不合併）")
     _checkpoint(cancel_event, deadline)
     model_stock_info = {
-        **basic_info, **stock_info, "is_etf": is_etf, "price_date": price_info["price_date"]
+        **basic_info,
+        **stock_info,
+        "is_etf": is_etf,
+        "price_date": price_info["price_date"],
     }
     if is_etf:
         growth_assessment = growth_unavailable(
@@ -729,7 +750,10 @@ def generate_report(
                 translated.pop("charts", None)
                 prices[period] = translated
             context["price_data"] = prices
-            for kind, plot in (("revenue", _plot_revenue_chart), ("eps", _plot_eps_chart)):
+            for kind, plot in (
+                ("revenue", _plot_revenue_chart),
+                ("eps", _plot_eps_chart),
+            ):
                 _checkpoint(cancel_event, deadline)
                 if context.get(f"{kind}_chart"):
                     context[f"{kind}_chart"] = plot(

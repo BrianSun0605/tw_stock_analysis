@@ -7,12 +7,19 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 
-from models.growth_model import ARTIFACT_PATH, assess_revenue_growth, validation_failures
+from models.growth_model import (
+    ARTIFACT_PATH,
+    assess_revenue_growth,
+    validation_failures,
+)
 from models.safety_model import assess_company_safety, assess_etf_structure
 from news.aggregator import NewsAggregator, classify_sentiment, sentiment_context
 from news.base_provider import NewsItem
 from research.backtest.train_growth_model import (
-    build_samples, fit_ridge, fit_robust_ridge, time_splits,
+    build_samples,
+    fit_ridge,
+    fit_robust_ridge,
+    time_splits,
 )
 from services.market_snapshot import MarketDataSnapshot
 from stock import availability, data, etf_nav, finmind, official_financials
@@ -21,13 +28,15 @@ from valuation.analyzer import ValuationAnalyzer, _calc_ttm_eps
 
 
 def test_incomplete_validation_cannot_be_overridden_by_a_passed_flag():
-    model = json.loads(ARTIFACT_PATH.read_text())
+    model = json.loads(ARTIFACT_PATH.read_text(encoding="utf-8"))
     model["deployment_gate"]["passed"] = True
     for check in model["deployment_gate"]["checks"].values():
         check["passed"] = True
-    assert {"mae_vs_best_baseline", "point_in_time_archive", "non_overlapping_labels"} <= set(
-        validation_failures(model)
-    )
+    assert {
+        "mae_vs_best_baseline",
+        "point_in_time_archive",
+        "non_overlapping_labels",
+    } <= set(validation_failures(model))
 
 
 def test_forecast_labels_mature_before_the_next_split():
@@ -39,11 +48,18 @@ def test_forecast_labels_mature_before_the_next_split():
 
 
 def test_extreme_outcomes_are_not_filtered_using_future_growth():
-    panel = pd.DataFrame([
-        {"year": 2018 + i // 12, "month": i % 12 + 1,
-         "stock_id": "TEST", "market": "上市", "revenue_thousand": 15000 if i < 24 else 90000}
-        for i in range(36)
-    ])
+    panel = pd.DataFrame(
+        [
+            {
+                "year": 2018 + i // 12,
+                "month": i % 12 + 1,
+                "stock_id": "TEST",
+                "market": "上市",
+                "revenue_thousand": 15000 if i < 24 else 90000,
+            }
+            for i in range(36)
+        ]
+    )
     assert build_samples(panel).target_growth.tolist() == [5.0]
 
 
@@ -58,7 +74,12 @@ def test_robust_candidate_reduces_an_outliers_influence():
 
 def test_old_revenue_cannot_enter_forecast():
     records = [
-        {"year": 2024 + i // 12, "month": i % 12 + 1, "revenue": 13000, "status": "official"}
+        {
+            "year": 2024 + i // 12,
+            "month": i % 12 + 1,
+            "revenue": 13000,
+            "status": "official",
+        }
         for i in range(24)
     ]
     records[5]["status"] = "stale"
@@ -100,8 +121,12 @@ def test_yahoo_rate_limit_is_shared_and_separate_from_finmind():
 
 def test_revision_and_stale_cache_do_not_reset_timestamp():
     row = {
-        "observed_at": "2025-12-31", "fetched_at": "2026-01-01",
-        "year": 2025, "quarter": 4, "eps": 2, "status": "fallback",
+        "observed_at": "2025-12-31",
+        "fetched_at": "2026-01-01",
+        "year": 2025,
+        "quarter": 4,
+        "eps": 2,
+        "status": "fallback",
         "data_value": {"value": 2, "status": "fallback"},
     }
     with (
@@ -119,8 +144,11 @@ def test_revision_and_stale_cache_do_not_reset_timestamp():
 
 def test_daily_price_recovery_marks_the_original_observation():
     prior = {
-        "rows": [{"date": date.today().isoformat(), "low": 10, "high": 12, "close": 11}],
-        "fetched_at": "original", "source": "Yahoo Finance",
+        "rows": [
+            {"date": date.today().isoformat(), "low": 10, "high": 12, "close": 11}
+        ],
+        "fetched_at": "original",
+        "source": "Yahoo Finance",
     }
     info = {}
     with (
@@ -141,7 +169,9 @@ def test_qtr_provider_conflict_blocks_pricing():
         patch.object(data, "cache_get", return_value=None),
         patch.object(data, "cache_set"),
         patch.object(data, "_fetch_eps_yfinance", return_value=rows),
-        patch.object(data, "get_finmind_quarterly_eps", return_value=[dict(rows[-1], eps=6)]),
+        patch.object(
+            data, "get_finmind_quarterly_eps", return_value=[dict(rows[-1], eps=6)]
+        ),
         patch.object(data, "_plot_eps_chart", return_value=None),
     ):
         observations, _ = data.get_eps_data("TEST")
@@ -157,8 +187,12 @@ def test_concentrated_earnings_use_same_quarter_median_for_health_only():
         {"year": 2022 + i // 4, "quarter": i % 4 + 1, "eps": amount}
         for i, amount in enumerate([1] * 11 + [10])
     ]
-    frame = pd.DataFrame({"close": 60.0}, index=pd.bdate_range("2024-05-15", periods=60))
-    model = ValuationAnalyzer("TEST", eps, {"1y": {"df": frame}}, [], {}, {"currentPrice": 60})
+    frame = pd.DataFrame(
+        {"close": 60.0}, index=pd.bdate_range("2024-05-15", periods=60)
+    )
+    model = ValuationAnalyzer(
+        "TEST", eps, {"1y": {"df": frame}}, [], {}, {"currentPrice": 60}
+    )
     report = model.full_analysis()
     fp = report["fair_price_range"]
     check = fp["earnings_check"]
@@ -176,13 +210,20 @@ def test_concentrated_earnings_use_same_quarter_median_for_health_only():
 
 def test_financial_screen_needs_consolidated_equity_and_matching_balance():
     fields = {
-        "totalAssets": 10000000, "totalLiabilities": 9500000, "totalEquity": 500000,
-        "consolidatedNetIncome": -50000, "comprehensiveIncome": 12000,
-        "netLoans": 8000000, "deposits": 9000000,
+        "totalAssets": 10000000,
+        "totalLiabilities": 9500000,
+        "totalEquity": 500000,
+        "consolidatedNetIncome": -50000,
+        "comprehensiveIncome": 12000,
+        "netLoans": 8000000,
+        "deposits": 9000000,
     }
     snapshot = {
-        "report_type": "basi", "status": "official", "observed_at": "2025-Q2",
-        "fields": fields, "financial_peers": {"count": 6, "median_equity_ratio": 0.08},
+        "report_type": "basi",
+        "status": "official",
+        "observed_at": "2025-Q2",
+        "fields": fields,
+        "financial_peers": {"count": 6, "median_equity_ratio": 0.08},
     }
     screen = assess_company_safety({}, {}, financial_snapshot=snapshot)
     assert screen["components"]["equity_assets"]["value"] == 0.05
@@ -191,7 +232,9 @@ def test_financial_screen_needs_consolidated_equity_and_matching_balance():
     assert screen["flags"] == ["below_median_equity", "net_loss"]
     assert screen["rating"] is None and screen["score"] is None
     for kind in ("ins", "fh", "bd"):
-        result = assess_company_safety({}, {}, financial_snapshot={**snapshot, "report_type": kind})
+        result = assess_company_safety(
+            {}, {}, financial_snapshot={**snapshot, "report_type": kind}
+        )
         assert "loans_deposits" not in result["components"]
     fields["totalEquity"] = 700000
     assert not assess_company_safety({}, {}, financial_snapshot=snapshot)["components"]
@@ -201,8 +244,14 @@ def test_financial_screen_needs_consolidated_equity_and_matching_balance():
 
 def test_peers_exclude_subject_and_other_periods():
     rows = [
-        {"公司代號": str(i), "年度": "114", "季別": "1", "資產總計": 100,
-         "權益總計": i, "負債總計": 100 - i}
+        {
+            "公司代號": str(i),
+            "年度": "114",
+            "季別": "1",
+            "資產總計": 100,
+            "權益總計": i,
+            "負債總計": 100 - i,
+        }
         for i in range(1010, 1017)
     ]
     for i, row in enumerate(rows):
@@ -210,33 +259,53 @@ def test_peers_exclude_subject_and_other_periods():
     rows[-1]["季別"] = "2"
     peers = official_financials._financial_peers(rows, (2025, 1), "1010")
     assert peers == {"count": 5, "median_equity_ratio": 0.03}
-    assert official_financials._financial_peers(rows[:5], (2025, 1), "1010")["median_equity_ratio"] is None
+    assert (
+        official_financials._financial_peers(rows[:5], (2025, 1), "1010")[
+            "median_equity_ratio"
+        ]
+        is None
+    )
 
 
 def test_nav_price_is_matched_to_daily_close_and_uses_taipei_date():
-    prices = {"1y": {"df": pd.DataFrame({"close": [102]}, index=pd.to_datetime(["2025-03-10"]))}}
+    prices = {
+        "1y": {
+            "df": pd.DataFrame({"close": [102]}, index=pd.to_datetime(["2025-03-10"]))
+        }
+    }
     basic = {"nav_price": 100, "current_price": 120}
     today = date(2025, 3, 11)
     good = align_nav(basic, {"navPriceDate": "2025-03-09T17:00:00Z"}, prices, today)
     assert good["nav_date"] == "2025-03-10" and good["premium_pct"] == 2
     for info in [
-        {"regularMarketTime": "2025-03-10"}, {"navPriceDate": "2025-03-07"},
+        {"regularMarketTime": "2025-03-10"},
+        {"navPriceDate": "2025-03-07"},
         {"navPriceDate": "2025-03-10", "_price_stale": True},
-        {"navPriceDate": "2025-03-15"}, {"navPriceDate": "2025-03-10", "currency": "USD"},
+        {"navPriceDate": "2025-03-15"},
+        {"navPriceDate": "2025-03-10", "currency": "USD"},
     ]:
         stale = align_nav(basic, info, prices, today)
         assert stale["premium_pct"] is None
-        assert assess_etf_structure(stale)["components"]["premium_discount"]["score"] is None
+        assert (
+            assess_etf_structure(stale)["components"]["premium_discount"]["score"]
+            is None
+        )
 
 
 def test_news_context_handles_negation_costs_and_mixed_evidence():
     for title, expected in [
-        ("聯電虧損收斂", "positive"), ("聯電虧損擴大", "negative"),
-        ("聯電成長放緩", "negative"), ("聯電成長率下滑", "negative"),
-        ("台積電獲利下滑", "negative"), ("台積電營業成本增加", "negative"),
-        ("台積電沒有衰退", "neutral"), ("台積電否認裁員傳聞", "neutral"),
-        ("聯電營收年增但毛利率下滑", "neutral"), ("聯電轉虧為盈", "positive"),
-        ("聯電未能創新高", "neutral"), ("TSMC profits rise", "positive"),
+        ("聯電虧損收斂", "positive"),
+        ("聯電虧損擴大", "negative"),
+        ("聯電成長放緩", "negative"),
+        ("聯電成長率下滑", "negative"),
+        ("台積電獲利下滑", "negative"),
+        ("台積電營業成本增加", "negative"),
+        ("台積電沒有衰退", "neutral"),
+        ("台積電否認裁員傳聞", "neutral"),
+        ("聯電營收年增但毛利率下滑", "neutral"),
+        ("聯電轉虧為盈", "positive"),
+        ("聯電未能創新高", "neutral"),
+        ("TSMC profits rise", "positive"),
     ]:
         assert classify_sentiment(title) == expected, title
     assert sentiment_context("聯電虧損收斂")[2] == "虧損收斂"
@@ -269,8 +338,14 @@ def test_historical_pe_excludes_all_windows_containing_suspect_eps():
 
 def test_missing_middle_month_is_recovered_only_for_display():
     rows = [
-        {"year": 2024 + i // 12, "month": i % 12 + 1, "revenue": 13000,
-         "status": "official", "observed_at": "sample", "fetched_at": "sample"}
+        {
+            "year": 2024 + i // 12,
+            "month": i % 12 + 1,
+            "revenue": 13000,
+            "status": "official",
+            "observed_at": "sample",
+            "fetched_at": "sample",
+        }
         for i in range(24)
     ]
     with (
@@ -282,8 +357,13 @@ def test_missing_middle_month_is_recovered_only_for_display():
         assert assess_revenue_growth(restored, {})["prediction"] is None
         assert not store.called
     for day in ("2026-03-01", "2025-11-30"):
-        assert assess_revenue_growth(rows, {"price_date": day})["status"] == "stale_inputs"
-    assert assess_revenue_growth(rows, {"price_date": "2026-02-01"})["prediction"] is not None
+        assert (
+            assess_revenue_growth(rows, {"price_date": day})["status"] == "stale_inputs"
+        )
+    assert (
+        assess_revenue_growth(rows, {"price_date": "2026-02-01"})["prediction"]
+        is not None
+    )
 
 
 def test_undated_premium_cannot_affect_etf_screen():
@@ -320,14 +400,21 @@ def test_nav_value_is_bound_to_its_own_date_and_source():
     published = {"nav_price": 100, "nav_date": "2025-03-10"}
     basic = {"nav_price": 80}
     with patch.object(etf_nav, "_published_nav", return_value=published):
-        good = etf_nav.resolve_nav("0050", basic, {"navDate": "2025-03-09"}, prices, today)
+        good = etf_nav.resolve_nav(
+            "0050", basic, {"navDate": "2025-03-09"}, prices, today
+        )
         assert good["nav_source"] == "SITCA" and good["premium_pct"] == 5
         assert good["nav_price"] == 100 and good["nav_close"] == 105
         published["nav_date"] = "2025-03-09"
         missed = etf_nav.resolve_nav("0050", basic, {}, prices, today)
         assert missed["nav_status"] == "mismatch" and missed["premium_pct"] is None
-        fallback = etf_nav.resolve_nav("0050", basic, {"navDate": "2025-03-10"}, prices, today)
-        assert fallback["nav_source"] == "Yahoo Finance" and fallback["premium_pct"] == 31.25
+        fallback = etf_nav.resolve_nav(
+            "0050", basic, {"navDate": "2025-03-10"}, prices, today
+        )
+        assert (
+            fallback["nav_source"] == "Yahoo Finance"
+            and fallback["premium_pct"] == 31.25
+        )
 
 
 def test_fund_feed_outage_is_cached_and_does_not_create_an_inferred_nav_date():
@@ -347,16 +434,25 @@ def test_fund_feed_outage_is_cached_and_does_not_create_an_inferred_nav_date():
 def test_yahoo_missing_rows_and_invalid_quotes_do_not_escape_the_snapshot():
     with patch("services.market_snapshot.yf.Ticker") as ticker:
         ticker.return_value.info = {
-            "currentPrice": "N/A", "regularMarketPrice": "105", "navPrice": -1,
-            "previousClose": float("nan"), "grossMargins": 0, "earningsGrowth": -0.2,
+            "currentPrice": "N/A",
+            "regularMarketPrice": "105",
+            "navPrice": -1,
+            "previousClose": float("nan"),
+            "grossMargins": 0,
+            "earningsGrowth": -0.2,
         }
         ticker.return_value.history.side_effect = [
             None,
-            pd.DataFrame({"Dividends": ["--", "0.5"]}, index=pd.date_range("2025-06-01", periods=2)),
+            pd.DataFrame(
+                {"Dividends": ["--", "0.5"]},
+                index=pd.date_range("2025-06-01", periods=2),
+            ),
         ]
         snapshot = MarketDataSnapshot("0050", "上市")
         assert snapshot.info() == {
-            "regularMarketPrice": 105, "grossMargins": 0, "earningsGrowth": -0.2,
+            "regularMarketPrice": 105,
+            "grossMargins": 0,
+            "earningsGrowth": -0.2,
         }
         assert snapshot.history(period="1y").empty
         history = snapshot.history(period="10y")

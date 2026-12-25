@@ -65,7 +65,11 @@ def build_samples(frame: pd.DataFrame) -> pd.DataFrame:
             features = extract_growth_features(history)
             trailing_sum = float(np.sum(history[-12:]))
             future_sum = float(future.sum())
-            if features is None or trailing_sum < 120_000 or not np.isfinite(future).all():
+            if (
+                features is None
+                or trailing_sum < 120_000
+                or not np.isfinite(future).all()
+            ):
                 continue
             target = future_sum / trailing_sum - 1
             year, observed_month = divmod(observed, 12)
@@ -280,7 +284,9 @@ def time_splits(samples):
     """Every 12-month label must be observable before the next cohort starts."""
     origin = samples.observed_period
     train_set = samples[origin <= period_index(2020, 12)]
-    validation_set = samples[origin.between(period_index(2022, 1), period_index(2022, 12))]
+    validation_set = samples[
+        origin.between(period_index(2022, 1), period_index(2022, 12))
+    ]
     test_set = samples[origin.between(period_index(2024, 1), period_index(2024, 12))]
     for past, future in ((train_set, validation_set), (validation_set, test_set)):
         if past.observed_period.max() + 12 >= future.observed_period.min():
@@ -404,7 +410,9 @@ def train(data_path: Path) -> Dict:
             "passed": 0.75 <= metrics["interval_80_coverage"] <= 0.85,
         },
         "non_overlapping_labels": {
-            "value": True, "threshold": "all labels mature before the next split", "passed": True,
+            "value": True,
+            "threshold": "all labels mature before the next split",
+            "passed": True,
         },
         "point_in_time_archive": {
             "value": False,
@@ -452,7 +460,8 @@ def train(data_path: Path) -> Dict:
         "shrinkage": shrinkage,
         "median_calibration_offset": offset,
         "validation_selection": {
-            "candidate_family": selected["family"] + " + shrinkage + median calibration",
+            "candidate_family": selected["family"]
+            + " + shrinkage + median calibration",
             "candidate_count": int(len(candidates)),
             "validation_mae": float(selected["validation_mae"]),
             "selection_period": "observed 2022-01 to 2022-12 only",

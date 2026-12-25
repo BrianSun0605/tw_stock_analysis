@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Mapping
 
 import numpy as np
 
-from models.growth_features import FEATURE_NAMES, extract_growth_features, feature_vector
+from models.growth_features import (
+    FEATURE_NAMES,
+    extract_growth_features,
+    feature_vector,
+)
 
 
 ARTIFACT_PATH = Path(__file__).resolve().parent / "artifacts" / "growth_revenue_v2.json"
@@ -60,15 +64,23 @@ def validation_failures(artifact):
     limits = {
         "sample_count": lambda: metrics["sample_count"] >= 1000,
         "mae_vs_best_baseline": lambda: (
-            0 <= metrics["mae"] <= 0.95 * min(
-                baseline["seasonal_naive_zero_growth_mae"], baseline["trailing_12m_growth_mae"]
+            0
+            <= metrics["mae"]
+            <= 0.95
+            * min(
+                baseline["seasonal_naive_zero_growth_mae"],
+                baseline["trailing_12m_growth_mae"],
             )
         ),
         "direction_accuracy": lambda: 0.55 <= metrics["direction_accuracy"] <= 1,
         "brier_score": lambda: 0 <= metrics["brier_score"] <= 0.24,
         "interval_80_coverage": lambda: 0.75 <= metrics["interval_80_coverage"] <= 0.85,
-        "point_in_time_archive": lambda: checks["point_in_time_archive"]["value"] is True,
-        "non_overlapping_labels": lambda: checks["non_overlapping_labels"]["value"] is True,
+        "point_in_time_archive": lambda: (
+            checks["point_in_time_archive"]["value"] is True
+        ),
+        "non_overlapping_labels": lambda: (
+            checks["non_overlapping_labels"]["value"] is True
+        ),
     }
     failed = []
     for name, rule in limits.items():
@@ -104,7 +116,9 @@ def assess_revenue_growth(
             or artifact.get("features") != FEATURE_NAMES
             or artifact.get("history_months", 24) != 24
             or not isinstance(artifact.get("deployment_gate"), dict)
-            or not all(k in artifact for k in ("model_version", "target", "test_metrics"))
+            or not all(
+                k in artifact for k in ("model_version", "target", "test_metrics")
+            )
         ):
             return unavailable("model_incompatible", "成長模型的特徵或版本無法核對。")
         mean = np.asarray(artifact["feature_mean"], dtype=float)
@@ -117,7 +131,9 @@ def assess_revenue_growth(
     except (OSError, KeyError, TypeError, ValueError, OverflowError):
         return unavailable("model_incompatible", "成長模型檔案或參數無法讀取。")
     try:
-        ordered = sorted(records, key=lambda item: (int(item["year"]), int(item["month"])))
+        ordered = sorted(
+            records, key=lambda item: (int(item["year"]), int(item["month"]))
+        )
         if any(not 1 <= int(item["month"]) <= 12 for item in ordered):
             return unavailable("insufficient_data", "月份超出有效範圍。")
     except (KeyError, ValueError, TypeError, OverflowError):
@@ -180,7 +196,9 @@ def assess_revenue_growth(
     high = float(np.clip(prediction + residuals[90], -0.8, 3.0))
     in_distribution = bool(np.max(np.abs(standardized)) <= 4)
     failed_checks = validation_failures(artifact)
-    gate_passed = artifact["deployment_gate"].get("passed") is True and not failed_checks
+    gate_passed = (
+        artifact["deployment_gate"].get("passed") is True and not failed_checks
+    )
     formula = dict(artifact.get("formula") or {})
     formula.update(
         {

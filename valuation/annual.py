@@ -70,8 +70,11 @@ def annual_inputs(balance, income, cashflow):
         )
         b, i, c = bs.get(period), inc.get(period), cf.get(period)
         net = _amount(
-            income, i, "Net Income From Continuing Operation Net Minority Interest",
-            "Net Income", "Net Income Common Stockholders"
+            income,
+            i,
+            "Net Income From Continuing Operation Net Minority Interest",
+            "Net Income",
+            "Net Income Common Stockholders",
         )
         revenue = _amount(income, i, "Total Revenue")
         gross = _amount(income, i, "Gross Profit")
@@ -86,13 +89,19 @@ def annual_inputs(balance, income, cashflow):
             "current_liabilities": current_liabilities,
             "retained": _amount(balance, b, "Retained Earnings"),
             "liabilities": _amount(
-                balance, b, "Total Liabilities Net Minority Interest", "Total Liabilities"
+                balance,
+                b,
+                "Total Liabilities Net Minority Interest",
+                "Total Liabilities",
             ),
             "ebit": _amount(income, i, "EBIT"),
             "sales": revenue,
             "roa": _ratio(net, opening),
             "ocf": _amount(
-                cashflow, c, "Operating Cash Flow", "Total Cash From Operating Activities"
+                cashflow,
+                c,
+                "Operating Cash Flow",
+                "Total Cash From Operating Activities",
             ),
             "issuance": _amount(
                 cashflow, c, "Issuance Of Capital Stock", "Common Stock Issuance"
@@ -114,20 +123,26 @@ def quality_signals(annual):
 
     def compare(name, a, b=0, *, lower=False):
         passed = None if a is None or b is None else (a < b if lower else a > b)
-        signals.append({"name": name, "available": passed is not None, "passed": passed})
+        signals.append(
+            {"name": name, "available": passed is not None, "passed": passed}
+        )
 
     compare("positive_roa", now.get("roa"))
     compare("positive_operating_cashflow", now.get("ocf"))
     compare("improving_roa", now.get("roa"), prev.get("roa"))
     compare("cashflow_exceeds_net_income", now.get("ocf"), now.get("net"))
     compare("lower_leverage", now.get("leverage"), prev.get("leverage"), lower=True)
-    compare("improving_current_ratio", now.get("current_ratio"), prev.get("current_ratio"))
+    compare(
+        "improving_current_ratio", now.get("current_ratio"), prev.get("current_ratio")
+    )
     issuance = now.get("issuance")
-    signals.append({
-        "name": "no_new_shares",
-        "available": issuance is not None and issuance >= 0,
-        "passed": issuance == 0 if issuance is not None and issuance >= 0 else None,
-    })
+    signals.append(
+        {
+            "name": "no_new_shares",
+            "available": issuance is not None and issuance >= 0,
+            "passed": issuance == 0 if issuance is not None and issuance >= 0 else None,
+        }
+    )
     compare("improving_gross_margin", now.get("gross_margin"), prev.get("gross_margin"))
     compare("improving_asset_turnover", now.get("turnover"), prev.get("turnover"))
     count = sum(signal["available"] for signal in signals)

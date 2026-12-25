@@ -169,7 +169,11 @@ def _valuation_fixture(earnings, **info):
         {"close": 120.0}, index=pd.bdate_range("2025-08-15", periods=60)
     )
     return ValuationAnalyzer(
-        "TEST", eps, {"1y": {"df": prices}, "3m": {"df": prices}}, [], {},
+        "TEST",
+        eps,
+        {"1y": {"df": prices}, "3m": {"df": prices}},
+        [],
+        {},
         {"currentPrice": 120.0, "returnOnAssets": 0.03, **info},
     )
 

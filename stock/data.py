@@ -165,25 +165,33 @@ def _price_history(snapshot, stock_id, info):
         # Keep the exchange-local calendar day when serialising tz-aware prices.
         fields = [k for k in ("low", "close", "high", "volume") if k in frame]
         rows = [
-            {"date": day.date().isoformat(), **{
-                k: float(v) if pd.notna(v) and math.isfinite(float(v)) else None
-                for k, v in values.items()
-            }}
+            {
+                "date": day.date().isoformat(),
+                **{
+                    k: float(v) if pd.notna(v) and math.isfinite(float(v)) else None
+                    for k, v in values.items()
+                },
+            }
             for day, values in frame[fields].tail(370).to_dict("index").items()
         ]
         if not previous or rows[-1]["date"] >= previous[-1]["date"]:
             latest = {row["date"]: row["close"] for row in rows}
             changes = [
-                r["date"] for r in previous
+                r["date"]
+                for r in previous
                 if r["date"] in latest and abs(r["close"] - latest[r["date"]]) > 0.005
             ]
             if changes:
                 info["_revised_closes"] = changes
-            cache_set(stock_id, key, {
-                "rows": rows,
-                "source": info.get("_price_source", "Yahoo Finance"),
-                "fetched_at": datetime.now().astimezone().isoformat(),
-            })
+            cache_set(
+                stock_id,
+                key,
+                {
+                    "rows": rows,
+                    "source": info.get("_price_source", "Yahoo Finance"),
+                    "fetched_at": datetime.now().astimezone().isoformat(),
+                },
+            )
             return frame
     if previous:
         last = datetime.fromisoformat(previous[-1]["date"]).date()
@@ -309,7 +317,13 @@ def _plot_price_chart(
     ax1.set_ylim(bottom, high + span * 0.24)
     ax1.fill_between(df.index, df["close"], bottom, alpha=0.075, color="#15669D")
     ax1.legend(loc="upper left", ncol=4, fontsize=9, frameon=False)
-    ax1.set_title(f"H  {high:,.2f}     L  {low:,.2f}", loc="right", color="#526779", fontsize=11, pad=11)
+    ax1.set_title(
+        f"H  {high:,.2f}     L  {low:,.2f}",
+        loc="right",
+        color="#526779",
+        fontsize=11,
+        pad=11,
+    )
     if mode == "full" and "volume" in df.columns and df["volume"].sum() > 0:
         ax2 = ax1.twinx()
         ax2.bar(df.index, df["volume"] / 1e6, alpha=0.22, color="#526779", width=0.8)
@@ -324,7 +338,9 @@ def _plot_price_chart(
         f"{stock_id} Price Trend ({labels_map.get(label, label)})"
         if english
         else f"{stock_id} 股價走勢 ({labels_map.get(label, label)})",
-        fontsize=13, loc="left", pad=11,
+        fontsize=13,
+        loc="left",
+        pad=11,
     )
     plt.tight_layout()
     _save_chart_atomic(path)
@@ -497,7 +513,9 @@ def _plot_revenue_chart(
     records = records[-24:]
     values = {r["year"] * 12 + r["month"] - 1: r for r in records}
     periods = range(max(min(values), max(values) - 23), max(values) + 1)
-    revenues = [values[m]["revenue"] / 1e5 if m in values else float("nan") for m in periods]
+    revenues = [
+        values[m]["revenue"] / 1e5 if m in values else float("nan") for m in periods
+    ]
     xs = range(len(periods))
     fig, (ax1, ax2) = plt.subplots(
         2, 1, figsize=(10, 6.4), sharex=True, gridspec_kw={"height_ratios": [3, 2]}
@@ -507,13 +525,22 @@ def _plot_revenue_chart(
     ax1.set_ylabel("Revenue (TWD 100m)" if english else "營收 (億元)", fontsize=12)
     ax1.set_title(
         f"{stock_id} Monthly Revenue" if english else f"{stock_id} 每月營收",
-        fontsize=15, loc="left", pad=13,
+        fontsize=15,
+        loc="left",
+        pad=13,
     )
     ax1.margins(y=0.2, x=0.025)
     step = max(1, (len(xs) + 6) // 7)
     ticks = list(reversed(range(len(xs) - 1, -1, -step)))
-    ax1.bar_label(bars, labels=[f"{v:,.1f}" if i in ticks and periods[i] in values else ""
-                                for i, v in enumerate(revenues)], padding=4, fontsize=10)
+    ax1.bar_label(
+        bars,
+        labels=[
+            f"{v:,.1f}" if i in ticks and periods[i] in values else ""
+            for i, v in enumerate(revenues)
+        ],
+        padding=4,
+        fontsize=10,
+    )
     for axis in (ax1, ax2):
         axis.grid(True, alpha=0.24, axis="y")
         axis.set_axisbelow(True)
@@ -523,10 +550,20 @@ def _plot_revenue_chart(
     ):
         rates = [values.get(m, {}).get(field) for m in periods]
         if any(rate is not None for rate in rates):
-            ax2.plot(xs, rates, color=color, marker=marker, linewidth=2, markersize=5, label=label)
+            ax2.plot(
+                xs,
+                rates,
+                color=color,
+                marker=marker,
+                linewidth=2,
+                markersize=5,
+                label=label,
+            )
     ax2.axhline(y=0, color="#526779", linestyle="--", linewidth=0.8)
     ax2.set_ylabel("Change (%)" if english else "增減率 (%)", fontsize=12)
-    ax2.set_xticks(ticks, [f"{periods[i] // 12}/{periods[i] % 12 + 1:02d}" for i in ticks])
+    ax2.set_xticks(
+        ticks, [f"{periods[i] // 12}/{periods[i] % 12 + 1:02d}" for i in ticks]
+    )
     if ax2.get_legend_handles_labels()[0]:
         ax2.legend(loc="lower left", bbox_to_anchor=(0, 1), ncol=2, frameon=False)
     else:
@@ -550,8 +587,14 @@ def get_eps_data(
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     cached = cache_get(stock_id, "eps_sources_v8", max_age_sec=86400)
     official = official_financials or {}
-    latest_expected = int(official.get("year") or 0) * 4 + int(official.get("quarter") or 0)
-    if cached and max(int(r["year"]) * 4 + int(r["quarter"]) for r in cached) >= latest_expected:
+    latest_expected = int(official.get("year") or 0) * 4 + int(
+        official.get("quarter") or 0
+    )
+    if (
+        cached
+        and max(int(r["year"]) * 4 + int(r["quarter"]) for r in cached)
+        >= latest_expected
+    ):
         records = list(cached)
     else:
         records = []
@@ -572,9 +615,9 @@ def get_eps_data(
         # Yahoo's high-level statement object can be empty or incomplete in
         # a hosted environment.  Fill only missing quarters from the
         # explicitly-labelled fallback, retaining Yahoo values where present.
-        periods = sorted({
-            int(item["year"]) * 4 + int(item["quarter"]) for item in records
-        })
+        periods = sorted(
+            {int(item["year"]) * 4 + int(item["quarter"]) for item in records}
+        )
         if (
             len(periods) < 8
             or periods[-1] - periods[-8] != 7
@@ -597,7 +640,8 @@ def get_eps_data(
                     other = merged.get(key)
                     if other and (
                         item["eps"] * other["eps"] < 0
-                        or abs(item["eps"] - other["eps"]) > max(0.02, abs(item["eps"]) * 0.05)
+                        or abs(item["eps"] - other["eps"])
+                        > max(0.02, abs(item["eps"]) * 0.05)
                     ):
                         item = mark(item, "fallback", "單季 EPS 來源差異超過容許值。")
                         item["eps_conflict"] = other["eps"]
@@ -783,15 +827,24 @@ def _plot_eps_chart(
     ax.set_ylabel("EPS (TWD)" if english else "EPS (元)", fontsize=12)
     step = max(1, (len(records) + 9) // 10)
     ticks = list(reversed(range(len(records) - 1, -1, -step)))
-    ax.set_xticks(ticks, [labels[i] for i in ticks], rotation=35, ha="right", fontsize=11)
+    ax.set_xticks(
+        ticks, [labels[i] for i in ticks], rotation=35, ha="right", fontsize=11
+    )
     ax.margins(y=0.18, x=0.025)
-    ax.bar_label(bars, fmt="%.2f", padding=4, fontsize=10,
-                 rotation=90 if max(map(abs, eps_values)) >= 10 and len(records) > 12 else 0)
+    ax.bar_label(
+        bars,
+        fmt="%.2f",
+        padding=4,
+        fontsize=10,
+        rotation=90 if max(map(abs, eps_values)) >= 10 and len(records) > 12 else 0,
+    )
     ax.grid(True, alpha=0.24, axis="y")
     ax.set_axisbelow(True)
     ax.set_title(
         f"{stock_id} Quarterly EPS" if english else f"{stock_id} 各季 EPS",
-        fontsize=15, loc="left", pad=13,
+        fontsize=15,
+        loc="left",
+        pad=13,
     )
     fig.tight_layout(pad=1.4)
     _save_chart_atomic(path)

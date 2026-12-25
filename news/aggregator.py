@@ -18,8 +18,14 @@ _EVENTS = re.compile(
     r"\b(?:miss(?:es)? estimates|profits? fall|loss(?:es)?|declines?|falls?|downgrades?)\b)",
     re.IGNORECASE,
 )
-_UNCERTAIN = re.compile(r"否認|澄清|謠言|傳聞|據傳|外傳|傳出|恐怕|可能|有望|預估|預期將|預測|[?？]|\b(?:may|might|rumou?rs?|denies)\b", re.I)
-_NEGATED = re.compile(r"(?:未能|並未|沒有|並非|不再|尚未|難以|無法|避免|未|不|無|no |not )(?:出現|持續|明顯|再|大幅)?\s*$", re.I)
+_UNCERTAIN = re.compile(
+    r"否認|澄清|謠言|傳聞|據傳|外傳|傳出|恐怕|可能|有望|預估|預期將|預測|[?？]|\b(?:may|might|rumou?rs?|denies)\b",
+    re.I,
+)
+_NEGATED = re.compile(
+    r"(?:未能|並未|沒有|並非|不再|尚未|難以|無法|避免|未|不|無|no |not )(?:出現|持續|明顯|再|大幅)?\s*$",
+    re.I,
+)
 
 
 def sentiment_context(text: str):
@@ -30,14 +36,16 @@ def sentiment_context(text: str):
     evidence = {}
     negated = False
     for match in _EVENTS.finditer(text):
-        prefix = text[max(0, match.start() - 12):match.start()]
+        prefix = text[max(0, match.start() - 12) : match.start()]
         if _NEGATED.search(prefix):
             negated = True
             continue
         # Cost increases and decreases have different implications than sales.
         direction = match.lastgroup
         if match.group() in {"增加", "減少", "年增", "年減", "成長", "下滑"}:
-            if re.search(r"(?:營業費用|成本|支出|負債|壞帳|呆帳)(?:大幅|持續)?$", prefix):
+            if re.search(
+                r"(?:營業費用|成本|支出|負債|壞帳|呆帳)(?:大幅|持續)?$", prefix
+            ):
                 direction = "negative" if direction == "positive" else "positive"
         evidence[direction] = match.group()
     if len(evidence) > 1 or (evidence and negated):
@@ -59,9 +67,13 @@ def _company_context(item, stock):
         return "neutral", "industry", ""
     names = [stock.get("name"), stock.get("stock_id"), *(stock.get("aliases") or [])]
     title = unicodedata.normalize("NFKC", item.title or "").casefold()
-    tokens = [str(n).strip().casefold() for n in names if n and len(str(n).strip()) >= 2]
+    tokens = [
+        str(n).strip().casefold() for n in names if n and len(str(n).strip()) >= 2
+    ]
     if not tokens or not any(
-        re.search(r"(?<!\d)" + re.escape(n) + r"(?!\d)", title) if n.isdigit() else n in title
+        re.search(r"(?<!\d)" + re.escape(n) + r"(?!\d)", title)
+        if n.isdigit()
+        else n in title
         for n in tokens
     ):
         return "neutral", "unattributed", ""
@@ -142,11 +154,14 @@ class NewsAggregator:
 
         items = self._deduplicate(all_items)
         for item in items:
-            item.sentiment, item.sentiment_reason, item.sentiment_evidence = _company_context(item, stock_info)
+            item.sentiment, item.sentiment_reason, item.sentiment_evidence = (
+                _company_context(item, stock_info)
+            )
         items.sort(key=lambda item: item.publish_date or "", reverse=True)
         items = items[:30]
         attributed = [
-            item for item in items
+            item
+            for item in items
             if item.sentiment_reason not in {"industry", "unattributed"}
         ]
         counts = {
@@ -173,7 +188,9 @@ class NewsAggregator:
         seen = set()
         result = []
         for item in items:
-            normalized_title = re.sub(r"\s+", "", unicodedata.normalize("NFKC", item.title or "").casefold())
+            normalized_title = re.sub(
+                r"\s+", "", unicodedata.normalize("NFKC", item.title or "").casefold()
+            )
             key = normalized_title
             if normalized_title and key not in seen:
                 seen.add(key)

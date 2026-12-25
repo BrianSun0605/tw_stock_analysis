@@ -29,7 +29,11 @@ def sample(count=60, **info):
         index=pd.bdate_range("2026-08-17", periods=count, tz="Asia/Taipei"),
     )
     return ValuationAnalyzer(
-        "2303", quarters(), {"1y": {"df": frame}}, [], {},
+        "2303",
+        quarters(),
+        {"1y": {"df": frame}},
+        [],
+        {},
         {"currentPrice": 102, "price_date": "2026-12-14", **info},
     )
 
@@ -61,7 +65,10 @@ def test_short_history_keeps_eps_and_current_pe_only():
     component = data["health_score"]["components"]["valuation"]
     assert component["score"] is None and component["reason"] == "short_history"
     assert "59" in component["note"] and "60" in component["note_en"]
-    assert sample(60).calculate_health_score()["components"]["valuation"]["score"] is not None
+    assert (
+        sample(60).calculate_health_score()["components"]["valuation"]["score"]
+        is not None
+    )
 
 
 def test_yahoo_fallback_does_not_revive_conflicting_or_stale_eps():
@@ -86,26 +93,47 @@ def test_missing_quarter_cannot_carry_forward_a_positive_multiple():
 
 def statements():
     dates = pd.to_datetime(["2022-12-31", "2023-12-31", "2024-12-31"])
-    bs = pd.DataFrame({
-        "Total Assets": [90, 100, 120], "Long Term Debt": [30, 22, 15],
-        "Current Assets": [35, 40, 60], "Current Liabilities": [25, 30, 30],
-        "Retained Earnings": [5, 7, 10], "Total Liabilities": [60, 60, 60],
-    }, index=dates).T
-    income = pd.DataFrame({
-        "Total Revenue": [80, 120], "Gross Profit": [20, 42],
-        "Net Income": [5, 10], "EBIT": [8, 15],
-    }, index=dates[1:]).T
-    cash = pd.DataFrame({
-        "Operating Cash Flow": [6, 12], "Issuance Of Capital Stock": [3, 0],
-    }, index=dates[1:]).T
+    bs = pd.DataFrame(
+        {
+            "Total Assets": [90, 100, 120],
+            "Long Term Debt": [30, 22, 15],
+            "Current Assets": [35, 40, 60],
+            "Current Liabilities": [25, 30, 30],
+            "Retained Earnings": [5, 7, 10],
+            "Total Liabilities": [60, 60, 60],
+        },
+        index=dates,
+    ).T
+    income = pd.DataFrame(
+        {
+            "Total Revenue": [80, 120],
+            "Gross Profit": [20, 42],
+            "Net Income": [5, 10],
+            "EBIT": [8, 15],
+        },
+        index=dates[1:],
+    ).T
+    cash = pd.DataFrame(
+        {
+            "Operating Cash Flow": [6, 12],
+            "Issuance Of Capital Stock": [3, 0],
+        },
+        index=dates[1:],
+    ).T
     return bs, income, cash
 
 
 def quality(bs, income, cash, industry=""):
     return ValuationAnalyzer(
-        "TEST", [], {}, [], {"industry": industry},
+        "TEST",
+        [],
+        {},
+        [],
+        {"industry": industry},
         {"marketCap": 150, "totalRevenue": 99, "totalAssets": 88},
-        balance_sheet=bs, financials=income, cashflow=cash,
+        balance_sheet=bs,
+        financials=income,
+        cashflow=cash,
     ).full_analysis()["quality_score"]
 
 
@@ -127,7 +155,9 @@ def test_a_missing_issuance_line_is_not_zero_issuance():
     assert partial["piotroski_f_score"] is None
     details = partial["piotroski_details"]
     assert details["available_count"] == 8
-    assert [s["name"] for s in details["signals"] if not s["available"]] == ["no_new_shares"]
+    assert [s["name"] for s in details["signals"] if not s["available"]] == [
+        "no_new_shares"
+    ]
     cash.iloc[1, -1] = 1
     assert quality(bs, income, cash)["piotroski_f_score"] == 8
 
@@ -141,7 +171,8 @@ def test_cross_period_annual_inputs_are_rejected():
 
 def test_cash_flow_does_not_use_ytd_income_as_annual_income():
     info = {
-        "netIncomeToCommon": 10, "operatingCashflow": 40,
+        "netIncomeToCommon": 10,
+        "operatingCashflow": 40,
         "_field_provenance": {"netIncomeToCommon": {"observed_at": "2026-Q3"}},
     }
     assert sample(**info)._cash_conversion() is None
@@ -167,12 +198,19 @@ def test_growth_rejects_undefined_features_and_keeps_validation_gate():
 
 
 def test_wrong_artifact_or_feature_order_prevents_scoring(monkeypatch):
-    data = json.loads(growth_model.ARTIFACT_PATH.read_text())
+    data = json.loads(growth_model.ARTIFACT_PATH.read_text(encoding="utf-8"))
     source = Mock()
     monkeypatch.setattr(growth_model, "ARTIFACT_PATH", source)
-    for invalid in ["bad", "{}", json.dumps({**data, "features": data["features"][::-1]})]:
+    for invalid in [
+        "bad",
+        "{}",
+        json.dumps({**data, "features": data["features"][::-1]}),
+    ]:
         source.read_text.return_value = invalid
-        assert growth_model.assess_revenue_growth(monthly(), {})["status"] == "model_incompatible"
+        assert (
+            growth_model.assess_revenue_growth(monthly(), {})["status"]
+            == "model_incompatible"
+        )
 
 
 def test_etf_expense_uses_decimal_and_zero_cost_is_valid():
@@ -186,10 +224,13 @@ def test_etf_expense_uses_decimal_and_zero_cost_is_valid():
 def test_missing_dividend_year_never_reuses_older_payments(monkeypatch):
     year = datetime.now(ZoneInfo("Asia/Taipei")).year
     dates = [f"{y}-{m}-10" for y in range(year - 3, year) for m in ("01", "12")]
-    frame = pd.DataFrame({
-        "Close": [100, 100, 50, 50, 75, 75],
-        "Dividends": [0, 2, 0, 2, 0, 3],
-    }, index=pd.to_datetime(dates))
+    frame = pd.DataFrame(
+        {
+            "Close": [100, 100, 50, 50, 75, 75],
+            "Dividends": [0, 2, 0, 2, 0, 3],
+        },
+        index=pd.to_datetime(dates),
+    )
     snapshot = Mock()
     snapshot.history.return_value = frame
     snapshot.info.return_value = {"currentPrice": 60}

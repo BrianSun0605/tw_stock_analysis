@@ -35,10 +35,14 @@ def _nav_day(raw):
 def align_nav(basic, info, price_data, today: date | None = None):
     """Use only an explicit NAV date. A fetch time is not a valuation date."""
     today = today or datetime.now(TAIPEI).date()
-    day = _nav_day(info.get("navPriceDate") or info.get("navDate") or basic.get("nav_date"))
+    day = _nav_day(
+        info.get("navPriceDate") or info.get("navDate") or basic.get("nav_date")
+    )
     result = {
-        "premium_pct": None, "nav_date": day.isoformat() if day else None,
-        "nav_status": "missing", "nav_close": None,
+        "premium_pct": None,
+        "nav_date": day.isoformat() if day else None,
+        "nav_status": "missing",
+        "nav_close": None,
     }
     try:
         nav = float(basic.get("nav_price"))
@@ -68,7 +72,9 @@ def align_nav(basic, info, price_data, today: date | None = None):
             break
         if math.isfinite(close) and close > 0:
             return {
-                **result, "nav_status": "matched", "nav_close": close,
+                **result,
+                "nav_status": "matched",
+                "nav_close": close,
                 "premium_pct": round((close / nav - 1) * 100, 4),
             }
         break
@@ -107,7 +113,14 @@ def _parse_fund_nav(raw):
         code = row["受益憑證代號"].strip().upper()
         if not re.fullmatch(r"\d{4,6}[A-Z]?", code):
             continue
-        if row["幣別"].strip().upper() not in {"新台幣", "台幣", "新臺幣", "臺幣", "TWD", "NTD"}:
+        if row["幣別"].strip().upper() not in {
+            "新台幣",
+            "台幣",
+            "新臺幣",
+            "臺幣",
+            "TWD",
+            "NTD",
+        }:
             continue
         day = _fund_date(row["日期"].strip())
         try:
@@ -121,7 +134,9 @@ def _parse_fund_nav(raw):
             latest[code] = {"nav_date": day.isoformat(), "nav_price": nav}
         elif day.isoformat() == old["nav_date"] and nav != old["nav_price"]:
             old["nav_price"] = None  # Ambiguous unit class or conflicting publication.
-    return {code: entry for code, entry in latest.items() if entry["nav_price"] is not None}
+    return {
+        code: entry for code, entry in latest.items() if entry["nav_price"] is not None
+    }
 
 
 def _published_nav(stock_id):
@@ -150,10 +165,17 @@ def resolve_nav(stock_id, basic, info, price_data, today=None):
     """Keep value, date and source together even if Yahoo omits NAV metadata."""
     yahoo = align_nav(basic, info, price_data, today)
     if str(info.get("currency") or "TWD").upper() != "TWD":
-        return {**yahoo, "nav_price": None, "nav_status": "currency_mismatch", "nav_source": None}
+        return {
+            **yahoo,
+            "nav_price": None,
+            "nav_status": "currency_mismatch",
+            "nav_source": None,
+        }
     published = _published_nav(stock_id)
     if published:
-        result = align_nav(published, {"_price_stale": info.get("_price_stale")}, price_data, today)
+        result = align_nav(
+            published, {"_price_stale": info.get("_price_stale")}, price_data, today
+        )
         if result["nav_status"] == "matched" or yahoo["nav_status"] != "matched":
             return {**published, **result, "nav_source": "SITCA"}
     return {**yahoo, "nav_source": "Yahoo Finance" if basic.get("nav_price") else None}

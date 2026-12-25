@@ -71,7 +71,9 @@ def _fetch_dataset(
             timeout=TIMEOUT,
         )
         if getattr(response, "status_code", None) in (402, 429):
-            pause("finmind", (getattr(response, "headers", {}) or {}).get("Retry-After"))
+            pause(
+                "finmind", (getattr(response, "headers", {}) or {}).get("Retry-After")
+            )
             raise FinMindSourceError("FinMind rate limit")
         response.raise_for_status()
         payload = response.json()
@@ -158,7 +160,9 @@ def get_monthly_revenue_history(
         # FinMind's documented financial values are in TWD; the existing
         # official/MOPS contract is TWD thousand, so normalize before models
         # and charts consume the values.
-        if (year, month) in by_period and by_period[(year, month)] != revenue_twd / 1000.0:
+        if (year, month) in by_period and by_period[
+            (year, month)
+        ] != revenue_twd / 1000.0:
             raise FinMindSourceError("conflicting monthly revenue observations")
         by_period[(year, month)] = revenue_twd / 1000.0
 

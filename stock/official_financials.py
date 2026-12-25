@@ -32,8 +32,13 @@ TPEX_BALANCE_URL = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap07_O_{repor
 
 TPEX_EMERGING_REVENUE_URL = "https://www.tpex.org.tw/openapi/v1/t187ap05_R"
 INCOME_KEYS = (
-    "營業收入", "收益", "收入", "利息淨收益", "淨收益",
-    "本期淨利（淨損）", "本期稅後淨利（淨損）",
+    "營業收入",
+    "收益",
+    "收入",
+    "利息淨收益",
+    "淨收益",
+    "本期淨利（淨損）",
+    "本期稅後淨利（淨損）",
 )
 ASSET_KEYS = ("資產總額", "資產總計")
 CACHE_VERSION = 2
@@ -560,8 +565,12 @@ def _financial_peers(rows, period, stock_id):
         equity = _first_number(row, ("權益總額", "權益總計"))
         liabilities = _first_number(row, ("負債總額", "負債總計"))
         if (
-            assets and assets > 0 and equity is not None and liabilities is not None
-            and liabilities >= 0 and abs(assets - liabilities - equity) <= max(2, assets * 1e-5)
+            assets
+            and assets > 0
+            and equity is not None
+            and liabilities is not None
+            and liabilities >= 0
+            and abs(assets - liabilities - equity) <= max(2, assets * 1e-5)
         ):
             ratios[code] = equity / assets
     return {
@@ -628,12 +637,24 @@ def get_official_financials(
         # Use consolidated totals on both sides of the balance-sheet identity.
         # Parent-only equity is not interchangeable with consolidated equity.
         balance_fields["totalEquity"] = ("權益總額", "權益總計")
-        income_fields["consolidatedNetIncome"] = ("本期淨利（淨損）", "本期稅後淨利（淨損）")
-        income_fields["comprehensiveIncome"] = ("本期綜合損益總額", "本期綜合損益總額（稅後）")
+        income_fields["consolidatedNetIncome"] = (
+            "本期淨利（淨損）",
+            "本期稅後淨利（淨損）",
+        )
+        income_fields["comprehensiveIncome"] = (
+            "本期綜合損益總額",
+            "本期綜合損益總額（稅後）",
+        )
         if income_type == "basi":
-            balance_fields["netLoans"] = ("貼現及放款-淨額", "貼現及放款－淨額", "貼現及放款淨額")
+            balance_fields["netLoans"] = (
+                "貼現及放款-淨額",
+                "貼現及放款－淨額",
+                "貼現及放款淨額",
+            )
             balance_fields["deposits"] = ("存款及匯款",)
-        financial_peers = _financial_peers(balance_dataset.rows, balance_period, stock_id)
+        financial_peers = _financial_peers(
+            balance_dataset.rows, balance_period, stock_id
+        )
     field_values: Dict[str, Dict[str, Any]] = {}
     for field, aliases in income_fields.items():
         item = _field_value(

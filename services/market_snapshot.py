@@ -52,12 +52,32 @@ class MarketDataSnapshot:
         # yfinance occasionally returns strings, placeholders or NaN.
         info = value.copy()
         for key in (
-            "currentPrice", "regularMarketPrice", "regularMarketChange", "previousClose",
-            "annualReportExpenseRatio", "navPrice", "totalAssets", "averageVolume",
-            "marketCap", "bookValue", "trailingEps", "trailingPE", "dividendRate",
-            "dividendYield", "yield", "returnOnEquity", "returnOnAssets", "profitMargins",
-            "operatingMargins", "grossMargins", "revenueGrowth", "earningsGrowth",
-            "debtToEquity", "payoutRatio", "beta", "priceToBook",
+            "currentPrice",
+            "regularMarketPrice",
+            "regularMarketChange",
+            "previousClose",
+            "annualReportExpenseRatio",
+            "navPrice",
+            "totalAssets",
+            "averageVolume",
+            "marketCap",
+            "bookValue",
+            "trailingEps",
+            "trailingPE",
+            "dividendRate",
+            "dividendYield",
+            "yield",
+            "returnOnEquity",
+            "returnOnAssets",
+            "profitMargins",
+            "operatingMargins",
+            "grossMargins",
+            "revenueGrowth",
+            "earningsGrowth",
+            "debtToEquity",
+            "payoutRatio",
+            "beta",
+            "priceToBook",
         ):
             if key not in info:
                 continue
@@ -66,9 +86,18 @@ class MarketDataSnapshot:
             except (TypeError, ValueError, OverflowError):
                 number = math.nan
             if (
-                not math.isfinite(number) or isinstance(info[key], bool)
-                or (key in {"currentPrice", "regularMarketPrice", "previousClose", "navPrice"}
-                    and number <= 0)
+                not math.isfinite(number)
+                or isinstance(info[key], bool)
+                or (
+                    key
+                    in {
+                        "currentPrice",
+                        "regularMarketPrice",
+                        "previousClose",
+                        "navPrice",
+                    }
+                    and number <= 0
+                )
             ):
                 info.pop(key)
             else:
@@ -90,9 +119,9 @@ class MarketDataSnapshot:
                     frame = frame.loc[frame.index.notna()].copy()
                     for column in ("Close", "Volume", "Dividends"):
                         if column in frame:
-                            frame[column] = pd.to_numeric(frame[column], errors="coerce").replace(
-                                [math.inf, -math.inf], math.nan
-                            )
+                            frame[column] = pd.to_numeric(
+                                frame[column], errors="coerce"
+                            ).replace([math.inf, -math.inf], math.nan)
                 self._history[key] = frame
             return self._history[key]
 

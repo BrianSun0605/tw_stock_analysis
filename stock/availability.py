@@ -39,7 +39,10 @@ def yahoo_call(fetch):
         return fetch()
     except Exception as exc:
         response = getattr(exc, "response", None)
-        if type(exc).__name__ == "YFRateLimitError" or getattr(response, "status_code", None) == 429:
+        if (
+            type(exc).__name__ == "YFRateLimitError"
+            or getattr(response, "status_code", None) == 429
+        ):
             pause("yahoo", (getattr(response, "headers", {}) or {}).get("Retry-After"))
             raise TimeoutError("Yahoo Finance rate limit") from exc
         raise

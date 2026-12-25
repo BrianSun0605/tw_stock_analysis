@@ -108,7 +108,8 @@ def get_peers_comparison(
             current["is_target"] = True
             others = [
                 {**row, "pe": _positive_pe(row.get("pe"))}
-                for row in cached if row.get("stock_id") != stock_id
+                for row in cached
+                if row.get("stock_id") != stock_id
             ]
             return [current, *others]
         return cached

@@ -273,16 +273,26 @@ def assess_financial_structure(snapshot):
         "金融業需同季合併資產、負債及總權益，且須符合資產負債表等式。",
         model="financial_sector_v1",
     )
-    result.update({
-        "target": "金融業資本結構與本期損益",
-        "statement_period": period, "report_type": kind, "score_label": None,
-    })
-    if kind not in FINANCIAL_FORMS or not period or snapshot.get("status") != "official":
+    result.update(
+        {
+            "target": "金融業資本結構與本期損益",
+            "statement_period": period,
+            "report_type": kind,
+            "score_label": None,
+        }
+    )
+    if (
+        kind not in FINANCIAL_FORMS
+        or not period
+        or snapshot.get("status") != "official"
+    ):
         return result
 
     def amount(key):
         meta = (snapshot.get("field_values") or {}).get(key) or {}
-        if meta and (meta.get("observed_at") != period or meta.get("status") != "official"):
+        if meta and (
+            meta.get("observed_at") != period or meta.get("status") != "official"
+        ):
             return None
         return _number(snapshot.get("fields", {}).get(key))
 
@@ -290,8 +300,12 @@ def assess_financial_structure(snapshot):
     equity = amount("totalEquity")
     liabilities = amount("totalLiabilities")
     if (
-        not assets or assets <= 0 or equity is None or liabilities is None
-        or liabilities < 0 or abs(assets - equity - liabilities) > max(2000, assets * 1e-5)
+        not assets
+        or assets <= 0
+        or equity is None
+        or liabilities is None
+        or liabilities < 0
+        or abs(assets - equity - liabilities) > max(2000, assets * 1e-5)
     ):
         return result
     net = amount("consolidatedNetIncome")
@@ -318,13 +332,17 @@ def assess_financial_structure(snapshot):
         flags.append("net_loss")
     if comprehensive is not None and comprehensive < 0:
         flags.append("comprehensive_loss")
-    result.update({
-        "status": "financial_structure",
-        "components": {key: {"value": value} for key, value in ratios.items()},
-        "coverage": len(ratios) / (4 if kind == "basi" else 3),
-        "flags": flags, "peer_count": count, "peer_median": peer_median,
-        "note": "同市場、同業別及同季比較。累計損益未年化，分母採期末資產。未納入監理資本及資產品質，無法推論法定資本適足性。",
-    })
+    result.update(
+        {
+            "status": "financial_structure",
+            "components": {key: {"value": value} for key, value in ratios.items()},
+            "coverage": len(ratios) / (4 if kind == "basi" else 3),
+            "flags": flags,
+            "peer_count": count,
+            "peer_median": peer_median,
+            "note": "同市場、同業別及同季比較。累計損益未年化，分母採期末資產。未納入監理資本及資產品質，無法推論法定資本適足性。",
+        }
+    )
     return result
 
 
@@ -353,7 +371,10 @@ def assess_company_safety(
             "specialized_product_model_pending",
             "ETN、REIT 與特別股不使用普通股公司的 Altman 公式；專用模型尚未完成。",
         )
-    if _is_financial(stock_info) or (financial_snapshot or {}).get("report_type") in FINANCIAL_FORMS:
+    if (
+        _is_financial(stock_info)
+        or (financial_snapshot or {}).get("report_type") in FINANCIAL_FORMS
+    ):
         return assess_financial_structure(financial_snapshot or {})
 
     if financial_snapshot:
@@ -539,7 +560,8 @@ def assess_etf_structure(basic_info: Mapping[str, Any]) -> Dict[str, Any]:
     expense = _number(basic_info.get("expense_ratio"))
     premium = (
         _number(basic_info.get("premium_pct"))
-        if basic_info.get("nav_status") == "matched" else None
+        if basic_info.get("nav_status") == "matched"
+        else None
     )
     tracking_index = basic_info.get("tracking_index")
 
@@ -570,9 +592,7 @@ def assess_etf_structure(basic_info: Mapping[str, Any]) -> Dict[str, Any]:
         ),
         "cost": item(
             expense,
-            100 - expense * 10000
-            if expense is not None and 0 <= expense < 1
-            else None,
+            100 - expense * 10000 if expense is not None and 0 <= expense < 1 else None,
             "費用率越高，長期持有成本通常越高。",
         ),
         "premium_discount": item(

@@ -280,7 +280,8 @@ def get_monthly_revenue_history(
         raise OfficialDataMissing(f"無對應市場的 MOPS 月營收封存：{market}")
     periods = _periods(end_year, end_month, months)
     include_latest = latest_record is not None and (
-        latest_record.get("year"), latest_record.get("month")
+        latest_record.get("year"),
+        latest_record.get("month"),
     ) == (end_year, end_month)
     if include_latest:
         periods.pop()
